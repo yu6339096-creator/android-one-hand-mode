@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 系统主题图标：只用形状，颜色由系统决定 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M28,62a19,19 0 1,0 38,0a19,19 0 1,0 -38,0z"
+        android:fillColor="#00FFFFFF"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4" />
+    <path
+        android:pathData="M43,56.5a9.5,9.5 0 1,0 19,0a9.5,9.5 0 1,0 -19,0z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M68,31h6a4,4 0 0,1 4,4v6a4,4 0 0,1 -4,4h-6a4,4 0 0,1 -4,-4v-6a4,4 0 0,1 4,-4z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

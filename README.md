@@ -14,7 +14,7 @@ TouchEngine 是一款 Android 单手操作辅助应用。它不缩小、也不�
 <p align="center"><sub>左：操作示意动画　右：v50 真机录屏</sub></p>
 
 <p align="center">
-  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ 下载测试版 v50（APK，约 163 MB）</b></a><br>
+  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51"><b>⬇ 下载测试版 v51（APK，约 163 MB）</b></a><br>
   <sub>Android 7.0 及以上 · <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases">全部版本</a></sub>
 </p>
 
@@ -47,7 +47,7 @@ TouchEngine 是一款 Android 单手操作辅助应用。它不缩小、也不�
 
 ## 安装
 
-1. 在手机上[下载 APK](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50) 并安装。测试版安装后，在桌面上显示的名字是 **“TouchEngine 流畅度验证”**。
+1. 在手机上[下载 APK](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51) 并安装。
 2. 打开应用，按图文教程开启无障碍服务。
 3. 回到应用，打开首页的总服务开关，屏幕上就会出现摇杆。
 

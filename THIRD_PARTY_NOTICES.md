@@ -30,7 +30,7 @@ This project follows the stricter one, AGPL-3.0.
 | --- | --- |
 | [TensorFlow Lite](https://github.com/tensorflow/tensorflow) (runtime, GPU API, GPU delegate plugin) | Apache-2.0 |
 | [AndroidX](https://github.com/androidx/androidx), including Jetpack Compose and Material 3 | Apache-2.0 |
-| [Kotlin](https://github.com/JetBrains/kotlin) standard library | Apache-2.0 |
+| [Kotlin](https://github.com/JetBrains/kotlin) standard library and [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | Apache-2.0 |
 
 The text of the Apache License 2.0 is available at
 <https://www.apache.org/licenses/LICENSE-2.0>.

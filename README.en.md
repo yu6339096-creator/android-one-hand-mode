@@ -14,7 +14,7 @@ TouchEngine is a one-handed control app for Android. It doesn't shrink or shift 
 <p align="center"><sub>Left: illustrative animation · Right: v50 recorded on a real phone</sub></p>
 
 <p align="center">
-  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ Download test build v50 (APK, about 163 MB)</b></a><br>
+  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51"><b>⬇ Download test build v51 (APK, about 163 MB)</b></a><br>
   <sub>Android 7.0 or later · <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases">All releases</a></sub>
 </p>
 
@@ -47,7 +47,7 @@ TouchEngine is a one-handed control app for Android. It doesn't shrink or shift 
 
 ## Install
 
-1. [Download the APK](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50) on your phone and install it. The test build appears on your home screen as **“TouchEngine 流畅度验证”**.
+1. [Download the APK](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51) on your phone and install it.
 2. Open the app and follow the illustrated guide to turn on the accessibility service.
 3. Return to the app and turn on the main service switch on Home. The joystick appears.
 

@@ -14,7 +14,7 @@ TouchEngine は Android 用の片手操作支援アプリです。画面を縮�
 <p align="center"><sub>左：操作イメージのアニメーション　右：v50 の実機録画</sub></p>
 
 <p align="center">
-  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ テスト版 v50 をダウンロード（APK、約 163 MB）</b></a><br>
+  <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51"><b>⬇ テスト版 v51 をダウンロード（APK、約 163 MB）</b></a><br>
   <sub>Android 7.0 以上 · <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases">すべてのバージョン</a></sub>
 </p>
 
@@ -47,7 +47,7 @@ TouchEngine は Android 用の片手操作支援アプリです。画面を縮�
 
 ## インストール
 
-1. スマートフォンで [APK をダウンロード](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50)してインストールします。テスト版は、ホーム画面に **「TouchEngine 流畅度验证」** という名前で表示されます。
+1. スマートフォンで [APK をダウンロード](https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v51)してインストールします。
 2. アプリを開き、図付きガイドに従ってユーザー補助（アクセシビリティ）サービスを有効にします。
 3. アプリに戻り、ホームのサービススイッチをオンにすると、ジョイスティックが表示されます。
 

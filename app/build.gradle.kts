@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.touchengine.perf"
         minSdk = 24
         targetSdk = 36
-        versionCode = 50
-        versionName = "1.0-perf.50-own-ui"
+        versionCode = 51
+        versionName = "1.0-test.51"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

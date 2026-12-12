@@ -34,7 +34,7 @@ import java.time.Duration
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(manifest = Config.NONE, sdk = [34], qualifiers = "w390dp-h800dp-xhdpi")
 class AccessibilityGuideScreenTest {
-    private val appName = "TouchEngine 流畅度验证"
+    private val appName = "TouchEngine"
 
     @Test
     fun everyPageDrawsDifferentPictureInEveryLanguage() {
