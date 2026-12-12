@@ -61,6 +61,37 @@ class VisualServiceStopTest {
         } finally { f.close() }
     }
 
+    @Test fun repeatedGestureOnSameMeshReusesDisplayedBoxes() {
+        val f = Fixture()
+        try {
+            val nodes = listOf(NavNode(Rect(0, 0, 100, 100), "a"))
+            f.coordinator.showCommittedMesh(nodes, "StableMesh")
+            val first = f.coordinator.visualOcrState.value.candidates
+            f.coordinator.showCommittedMesh(nodes, "ActiveMesh")
+            assertSame(first, f.coordinator.visualOcrState.value.candidates)
+            f.coordinator.showCommittedMesh(listOf(NavNode(Rect(0, 0, 50, 50), "b")), "StableMesh")
+            assertEquals("b", f.coordinator.visualOcrState.value.candidates.single().text)
+        } finally { f.close() }
+    }
+
+    @Test fun recognitionWaitsForQuietPeriodAfterSelection() {
+        val f = Fixture()
+        try {
+            f.coordinator.suspendForSelection()
+            f.coordinator.scheduleScan(0)
+            f.coordinator.resumeAfterSelection()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            assertEquals(0, f.captures)
+            // 停顿期间再次按下：识别必须继续等待。
+            f.coordinator.suspendForSelection()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+            assertEquals(0, f.captures)
+            f.coordinator.resumeAfterSelection()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+            assertEquals(1, f.captures)
+        } finally { f.close() }
+    }
+
     @Test fun lateScreenshotCannotReviveStoppedOrRestartedSession() {
         val f = Fixture()
         try {

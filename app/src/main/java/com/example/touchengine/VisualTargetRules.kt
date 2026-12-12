@@ -1,6 +1,8 @@
 package com.example.touchengine
 
 import android.graphics.Rect
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 视觉候选与最终目标融合共同使用的纯规则。
@@ -8,8 +10,52 @@ import android.graphics.Rect
  * 本文件只包含文本归一化、常见视觉语义判断和矩形几何计算，
  * 不读取 Service 状态，也不修改缓存、焦点或 NavMesh。
  */
+private val WHITESPACE = Regex("\\s+")
+private val CONTAINS_NUMBER = Regex(".*[0-9]+(\\.[0-9]+)?.*")
+private val COMPACT_VALUE = Regex(
+    "^[¥￥$+]?\\d[\\d,.]*(?:万|亿|w|k|元|张|个|枚|分|次|条|件|天|%|\\+)?$",
+    RegexOption.IGNORE_CASE
+)
+
 internal fun normalizedVisualText(text: String): String {
-    return text.trim().replace("\\s+".toRegex(), "")
+    return text.trim().replace(WHITESPACE, "")
+}
+
+/** 一个框里装着多个并列入口的 YOLO 类别；它本身不是单个可点击目标。 */
+internal val GROUP_YOLO_CLASSES = setOf("bottomnavigation", "multitab")
+
+/** “12张”“¥0.50”“1319”这类只有数值、自身没有含义的短文本。 */
+internal fun isCompactValueText(text: String): Boolean {
+    val compact = normalizedVisualText(text)
+    return compact.length <= 9 && COMPACT_VALUE.matches(compact)
+}
+
+/** 宫格入口里的图标/小图片尺寸：大致方形，且不会大到像商品图。 */
+internal fun isIconLikeGeometry(bounds: Rect, density: Float): Boolean {
+    val min = 14f * density
+    val max = 84f * density
+    val aspect = bounds.width() / bounds.height().toFloat().coerceAtLeast(1f)
+    return bounds.width() >= min && bounds.height() >= min &&
+        bounds.width() <= max && bounds.height() <= max && aspect in 0.6f..1.7f
+}
+
+/**
+ * 图标与正下方文字的配对代价；不是同一入口时返回 null。
+ * 视觉候选阶段与融合阶段必须使用同一规则，避免一边配对、一边拆开。
+ */
+internal fun iconLabelBelowCost(icon: Rect, label: Rect, density: Float, screenHeight: Int): Float? {
+    fun px(dp: Float) = (dp * density).roundToInt().coerceAtLeast(1)
+    val maxGap = maxOf(px(16f), (icon.height() * 0.45f).roundToInt())
+    val gap = label.top - icon.bottom
+    if (gap !in -px(4f)..maxGap) return null
+    val centerDelta = abs(icon.exactCenterX() - label.exactCenterX())
+    val maxCenterDelta = maxOf(px(12f).toFloat(), maxOf(icon.width(), label.width()) * 0.35f)
+    if (centerDelta > maxCenterDelta) return null
+    val union = Rect(icon).apply { union(label) }
+    if (union.width() > maxOf(px(96f), (icon.width() * 2.5f).roundToInt()) ||
+        union.height() > screenHeight * 0.14f
+    ) return null
+    return gap.coerceAtLeast(0) / maxGap.toFloat() + centerDelta / maxCenterDelta
 }
 
 internal fun visualRegionPolicyFor(
@@ -73,7 +119,7 @@ internal fun isPriceLikeVisualText(text: String): Boolean {
     // "券"这个关键词被移除：像"5元鲜食加补券待领取"这类促销横条
     // 同时含数字和"券"字，但并不是真实价格标签，之前会误触发
     // CARD_TARGET价格聚类逻辑，把旁边不相关的图标一起吞进大框里
-    if (!compact.matches(Regex(".*[0-9]+(\\.[0-9]+)?.*"))) return false
+    if (!compact.matches(CONTAINS_NUMBER)) return false
     return compact.contains("已售") || compact.contains("热销") ||
             compact.contains("补贴")
 }

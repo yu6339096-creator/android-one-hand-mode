@@ -15,8 +15,8 @@ android {
         applicationId = "com.example.touchengine.perf"
         minSdk = 24
         targetSdk = 36
-        versionCode = 46
-        versionName = "1.0-perf.46-language-switch"
+        versionCode = 50
+        versionName = "1.0-perf.50-own-ui"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -28,6 +28,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // 日常自用的流畅版：非 debuggable，Compose 和 ART 按正式版方式运行；
+        // 沿用 debug 签名，可以直接覆盖安装现有的 debug 包。
+        create("optimized") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 
@@ -42,6 +49,8 @@ android {
 
     androidResources {
         noCompress += listOf("tflite")
+        // 示例截图含个人信息，只留在本地，绝不打进安装包。
+        ignoreAssetsPattern = "!samples:!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }
 }
 

@@ -16,9 +16,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -41,6 +46,7 @@ internal fun FocusHighlightUI(
     focusBoxColor: FocusBoxColor = FocusBoxColor.AUTO,
     focusBoxStrokeDp: Float = FocusBoxStroke.DEFAULT_DP,
     confirmDeadlineMs: Long? = null,
+    strings: UiStrings = UiStrings.forLanguage(AppLanguage.CHINESE),
 ) {
     val density = LocalDensity.current
     val accentColor = focusBoxColor.argb?.let { Color(it) } ?: if (targetNode?.origin == NavNodeOrigin.VISION) {
@@ -55,190 +61,16 @@ internal fun FocusHighlightUI(
         if (id > 0) Resources.getSystem().getDimensionPixelSize(id) else 0
     }
 
-    // ── 提示气泡（方案B倒计时）────────────────────────
-    AnimatedVisibility(
-        visible = hintData != null,
-        enter   = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically { it / 2 },
-        exit    = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically { it / 2 }
-    ) {
-        val hint = hintData ?: return@AnimatedVisibility
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Column(
-                modifier = Modifier
-                    .padding(bottom = 80.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val actionText = when (hint.type) {
-                    HintType.PAGE_FLIP -> "即将翻页"
-                    HintType.SCROLL    -> "即将滑动"
-                }
-                val arrowText = when (hint.dir) {
-                    ScrollDir.DOWN  -> "↓"
-                    ScrollDir.UP    -> "↑"
-                    ScrollDir.RIGHT -> "→"
-                    ScrollDir.LEFT  -> "←"
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(arrowText, color = Color.White, fontSize = 18.sp)
-                    Text(
-                        actionText,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                    )
-                    Text(arrowText, color = Color.White, fontSize = 18.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                val barColors = if (hint.type == HintType.PAGE_FLIP) {
-                    listOf(Color(0xFFFFCC00), Color(0xFFFF6B00))
-                } else {
-                    listOf(Color(0xFF00FFCC), Color(0xFF00AAFF))
-                }
-                Box(
-                    modifier = Modifier
-                        .width(160.dp).height(4.dp)
-                        .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(2.dp))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(hint.progress)
-                            .background(
-                                androidx.compose.ui.graphics.Brush.horizontalGradient(barColors),
-                                RoundedCornerShape(2.dp)
-                            )
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "${((1f - hint.progress) * (scrollConfig.hintDurationMs / 1000f)).let { "%.1f".format(it) }}s 后执行",
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 10.sp
-                )
-            }
-        }
-    }
-
-    // 「识别框」开关统一控制所有识别相关的框：绿色候选框、调试框（YOLO / OCR / 融合 / 过滤）、
-    // visual-hole 区域框和状态文字。关闭后只保留当前选中目标的焦点框。
-    if (showRecognitionBoxes && visualHoles.isNotEmpty()) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            visualHoles.forEach { hole ->
-                val left   = with(density) { hole.left.toDp() }
-                val top    = with(density) { (hole.top - statusBarHeightPx).toDp() }
-                val width  = with(density) { hole.width().toDp() }
-                val height = with(density) { hole.height().toDp() }
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(left, top)
-                        .size(width, height)
-                        .background(Color(0xFFFF8A3D).copy(alpha = 0.06f), RoundedCornerShape(8.dp))
-                        .border(2.dp, Color(0xFFFF8A3D).copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                        .padding(8.dp)
-                ) {
-                    Text(text = "visual-hole", color = Color(0xFFFF6B00), fontSize = 12.sp)
-                }
-            }
-        }
-    }
-
-    if (showRecognitionBoxes &&
-        (visualOcr.candidates.isNotEmpty() || visualOcr.diagnostics.isNotEmpty() || visualOcr.status != null)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            visualOcr.diagnostics.forEach { diagnostic ->
-                val left   = with(density) { diagnostic.bounds.left.toDp() }
-                val top    = with(density) { (diagnostic.bounds.top - statusBarHeightPx).toDp() }
-                val width  = with(density) { diagnostic.bounds.width().toDp() }
-                val height = with(density) { diagnostic.bounds.height().toDp() }
-                val color = when (diagnostic.kind) {
-                    VisualDebugKind.YOLO_STRUCTURE -> Color(0xFF1E88E5)
-                    VisualDebugKind.OCR_PROMOTED   -> Color(0xFF8E24AA)
-                    VisualDebugKind.TEXT_EVIDENCE  -> Color(0xFF8E24AA)
-                    VisualDebugKind.FUSED_CANDIDATE -> Color(0xFFFFC107)
-                    VisualDebugKind.FILTERED_LOW   -> Color(0xFF9E9E9E)
-                }
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(left, top)
-                        .size(width, height)
-                        .background(color.copy(alpha = 0.035f), RoundedCornerShape(3.dp))
-                        .border(1.dp, color.copy(alpha = 0.58f), RoundedCornerShape(3.dp))
-                )
-            }
-            visualOcr.candidates.forEach { candidate ->
-                val left   = with(density) { candidate.bounds.left.toDp() }
-                val top    = with(density) { (candidate.bounds.top - statusBarHeightPx).toDp() }
-                val width  = with(density) { candidate.bounds.width().toDp() }
-                val height = with(density) { candidate.bounds.height().toDp() }
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(left, top)
-                        .size(width, height)
-                        .background(Color(0xFF20C05C).copy(alpha = 0.07f), RoundedCornerShape(3.dp))
-                        .border(2.dp, Color(0xFF20C05C).copy(alpha = 0.92f), RoundedCornerShape(3.dp))
-                )
-            }
-            visualOcr.status?.let { status ->
-                val anchor = visualHoles.firstOrNull()
-                if (anchor != null) {
-                    Text(
-                        text = status,
-                        color = Color(0xFF0077CC),
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .absoluteOffset(
-                                with(density) { (anchor.left + 8).toDp() },
-                                with(density) { (anchor.top + 28 - statusBarHeightPx).toDp() }
-                            )
-                            .background(Color.White.copy(alpha = 0.82f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-    }
-
-    if (showRecognitionBoxes && objectEvidenceEnabled &&
-        (objectEvidence.boxes.isNotEmpty() || objectEvidence.status != null)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            objectEvidence.boxes.forEach { evidence ->
-                val left   = with(density) { evidence.bounds.left.toDp() }
-                val top    = with(density) { (evidence.bounds.top - statusBarHeightPx).toDp() }
-                val width  = with(density) { evidence.bounds.width().toDp() }
-                val height = with(density) { evidence.bounds.height().toDp() }
-                Box(
-                    modifier = Modifier
-                        .absoluteOffset(left, top)
-                        .size(width, height)
-                        .background(Color(0xFF9C4DFF).copy(alpha = 0.06f), RoundedCornerShape(3.dp))
-                        .border(1.dp, Color(0xFF9C4DFF).copy(alpha = 0.90f), RoundedCornerShape(3.dp))
-                )
-            }
-            objectEvidence.status?.let { status ->
-                val anchor = visualHoles.firstOrNull()
-                if (anchor != null) {
-                    Text(
-                        text = status,
-                        color = Color(0xFF6D28D9),
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .absoluteOffset(
-                                with(density) { (anchor.left + 8).toDp() },
-                                with(density) { (anchor.top + 48 - statusBarHeightPx).toDp() }
-                            )
-                            .background(Color.White.copy(alpha = 0.82f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
+    // 拆成独立的可跳过组件：切换焦点时识别框和提示气泡不再跟着重组。
+    ScrollHintOverlay(hintData, scrollConfig.hintDurationMs, strings)
+    if (showRecognitionBoxes) {
+        RecognitionOverlay(
+            visualHoles = visualHoles,
+            visualOcr = visualOcr,
+            objectEvidence = objectEvidence,
+            objectEvidenceEnabled = objectEvidenceEnabled,
+            statusBarHeightPx = statusBarHeightPx
+        )
     }
 
     val lastNode = remember(targetNode) { targetNode } ?: return
@@ -356,4 +188,195 @@ internal fun FocusHighlightUI(
             }
         }
     }
+}
+
+@Composable
+internal fun ScrollHintOverlay(hintData: ScrollHintData?, hintDurationMs: Long, strings: UiStrings) {
+    // ── 提示气泡（方案B倒计时）────────────────────────
+    AnimatedVisibility(
+        visible = hintData != null,
+        enter   = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically { it / 2 },
+        exit    = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically { it / 2 }
+    ) {
+        val hint = hintData ?: return@AnimatedVisibility
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = Modifier
+                    .padding(bottom = 80.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val actionText = when (hint.type) {
+                    HintType.PAGE_FLIP -> strings.pageFlipHint
+                    HintType.SCROLL    -> strings.scrollHint
+                }
+                val arrowText = when (hint.dir) {
+                    ScrollDir.DOWN  -> "↓"
+                    ScrollDir.UP    -> "↑"
+                    ScrollDir.RIGHT -> "→"
+                    ScrollDir.LEFT  -> "←"
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(arrowText, color = Color.White, fontSize = 18.sp)
+                    Text(
+                        actionText,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    )
+                    Text(arrowText, color = Color.White, fontSize = 18.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                val barColors = if (hint.type == HintType.PAGE_FLIP) {
+                    listOf(Color(0xFFFFCC00), Color(0xFFFF6B00))
+                } else {
+                    listOf(Color(0xFF00FFCC), Color(0xFF00AAFF))
+                }
+                Box(
+                    modifier = Modifier
+                        .width(160.dp).height(4.dp)
+                        .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(2.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(hint.progress)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(barColors),
+                                RoundedCornerShape(2.dp)
+                            )
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    strings.hintCountdown.replace("{s}", "%.1f".format((1f - hint.progress) * (hintDurationMs / 1000f))),
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 10.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 所有识别框合并到一个 Canvas 绘制。以前每个框是一个 Box 节点，
+ * 复杂页面有上百个，每次刷新都要重新测量和布局。
+ *
+ * 「识别框」开关统一控制所有识别相关的框；关闭后只保留当前选中目标的焦点框。
+ */
+@Composable
+private fun RecognitionOverlay(
+    visualHoles: List<Rect>,
+    visualOcr: VisualOcrDisplay,
+    objectEvidence: ObjectEvidenceDisplay,
+    objectEvidenceEnabled: Boolean,
+    statusBarHeightPx: Int
+) {
+    val density = LocalDensity.current
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            visualHoles.forEach { hole ->
+                drawRecognitionBox(hole, statusBarHeightPx, Color(0xFFFF8A3D), 0.06f, 0.85f, 2.dp, 8.dp)
+            }
+            visualOcr.diagnostics.forEach { diagnostic ->
+                val color = when (diagnostic.kind) {
+                    VisualDebugKind.YOLO_STRUCTURE -> Color(0xFF1E88E5)
+                    VisualDebugKind.OCR_PROMOTED   -> Color(0xFF8E24AA)
+                    VisualDebugKind.TEXT_EVIDENCE  -> Color(0xFF8E24AA)
+                    VisualDebugKind.FUSED_CANDIDATE -> Color(0xFFFFC107)
+                    VisualDebugKind.FILTERED_LOW   -> Color(0xFF9E9E9E)
+                }
+                drawRecognitionBox(diagnostic.bounds, statusBarHeightPx, color, 0.035f, 0.58f, 1.dp, 3.dp)
+            }
+            visualOcr.candidates.forEach { candidate ->
+                drawRecognitionBox(candidate.bounds, statusBarHeightPx, Color(0xFF20C05C), 0.07f, 0.92f, 2.dp, 3.dp)
+            }
+            if (objectEvidenceEnabled) {
+                objectEvidence.boxes.forEach { evidence ->
+                    drawRecognitionBox(evidence.bounds, statusBarHeightPx, Color(0xFF9C4DFF), 0.06f, 0.90f, 1.dp, 3.dp)
+                }
+            }
+        }
+        visualHoles.forEach { hole ->
+            Text(
+                text = "visual-hole",
+                color = Color(0xFFFF6B00),
+                fontSize = 12.sp,
+                modifier = Modifier.absoluteOffset(
+                    with(density) { hole.left.toDp() } + 8.dp,
+                    with(density) { (hole.top - statusBarHeightPx).toDp() } + 8.dp
+                )
+            )
+        }
+        val anchor = visualHoles.firstOrNull()
+        if (anchor != null) {
+            visualOcr.status?.let { status ->
+                RecognitionStatusText(status, Color(0xFF0077CC), anchor, 28, statusBarHeightPx)
+            }
+            if (objectEvidenceEnabled) {
+                objectEvidence.status?.let { status ->
+                    RecognitionStatusText(status, Color(0xFF6D28D9), anchor, 48, statusBarHeightPx)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecognitionStatusText(
+    status: String,
+    color: Color,
+    anchor: Rect,
+    offsetYPx: Int,
+    statusBarHeightPx: Int
+) {
+    val density = LocalDensity.current
+    Text(
+        text = status,
+        color = color,
+        fontSize = 11.sp,
+        modifier = Modifier
+            .absoluteOffset(
+                with(density) { (anchor.left + 8).toDp() },
+                with(density) { (anchor.top + offsetYPx - statusBarHeightPx).toDp() }
+            )
+            .background(Color.White.copy(alpha = 0.82f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+    )
+}
+
+private fun DrawScope.drawRecognitionBox(
+    bounds: Rect,
+    statusBarHeightPx: Int,
+    color: Color,
+    fillAlpha: Float,
+    strokeAlpha: Float,
+    strokeWidth: Dp,
+    cornerRadius: Dp
+) {
+    val width = bounds.width().toFloat()
+    val height = bounds.height().toFloat()
+    if (width <= 0f || height <= 0f) return
+    val topLeft = Offset(bounds.left.toFloat(), (bounds.top - statusBarHeightPx).toFloat())
+    val radius = cornerRadius.toPx()
+    drawRoundRect(
+        color = color.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = Size(width, height),
+        cornerRadius = CornerRadius(radius)
+    )
+    // 描边画在框内侧，与原来的 Modifier.border 一致。
+    val stroke = strokeWidth.toPx()
+    if (width <= stroke || height <= stroke) return
+    drawRoundRect(
+        color = color.copy(alpha = strokeAlpha),
+        topLeft = topLeft + Offset(stroke / 2f, stroke / 2f),
+        size = Size(width - stroke, height - stroke),
+        cornerRadius = CornerRadius((radius - stroke / 2f).coerceAtLeast(0f)),
+        style = Stroke(stroke)
+    )
 }

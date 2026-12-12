@@ -33,6 +33,8 @@ enum class FusionMergeRelation {
     OVERLAP_DUPLICATE,
     CONTAINED_LABEL,
     ICON_LABEL_PAIR,
+    /** 数值与它的名称，例如“优惠券 / 12张”。 */
+    VALUE_LABEL_PAIR,
     KEEP_INNER_ACTION
 }
 
@@ -119,6 +121,7 @@ internal data class TargetFusionStats(
     val listItemFinalCount: Int = 0,
     val containedLabelMergeCount: Int = 0,
     val iconLabelPairCount: Int = 0,
+    val valueLabelPairCount: Int = 0,
     val keptInnerActionCount: Int = 0,
     val overlapDuplicateCount: Int = 0
 )

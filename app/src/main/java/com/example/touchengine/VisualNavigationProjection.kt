@@ -5,6 +5,13 @@ import kotlin.math.abs
 
 /** Same-scene publication boundary, after Fusion and before incremental graph construction. */
 internal object VisualNavigationProjection {
+    /**
+     * 首次识别先直接显示快速结果；页面上已有视觉目标时，快速结果也要先融合再发布。
+     * 否则每次重新扫描都会把已合并的“图标＋文字”短暂拆成两个焦点，随后又合并回来。
+     */
+    fun needsFusion(stage: VisualUpdateStage, committed: List<NavNode>): Boolean =
+        stage == VisualUpdateStage.FUSED || committed.any { it.origin == NavNodeOrigin.VISION }
+
     fun project(committed: List<NavNode>, observed: List<NavNode>): List<NavNode> {
         val oldById = committed.associateBy { it.stableId }
         return NavNodeIdentity.ensureStableIds(observed).map { node ->

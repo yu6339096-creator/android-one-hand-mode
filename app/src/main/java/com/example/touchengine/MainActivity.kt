@@ -51,6 +51,17 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // 只有本页面在前台时，摇杆才可以选择本应用的界面。
+    override fun onResume() {
+        super.onResume()
+        TouchEngineService.ownUiVisible = true
+    }
+
+    override fun onPause() {
+        TouchEngineService.ownUiVisible = false
+        super.onPause()
+    }
 }
 
 val BackgroundGray = Color(0xFFF5F6F9)
@@ -80,6 +91,17 @@ private fun isTouchEngineAccessibilityEnabled(context: Context): Boolean {
     return false
 }
 
+/** 附带本服务名称；支持的系统会在列表中直接定位到它，不支持的系统会忽略。 */
+private fun accessibilitySettingsIntent(context: Context): Intent {
+    val service = ComponentName(context, TouchEngineService::class.java).flattenToString()
+    return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .putExtra(":settings:fragment_args_key", service)
+        .putExtra(
+            ":settings:show_fragment_args",
+            android.os.Bundle().apply { putString(":settings:fragment_args_key", service) }
+        )
+}
+
 @Composable
 fun MainAppScreen() {
     val context = LocalContext.current
@@ -98,13 +120,11 @@ fun MainAppScreen() {
         )
     }
     val strings = UiStrings.forLanguage(appLanguage)
-    var isAutoClick by remember {
-        mutableStateOf(sharedPrefs.getBoolean("auto_click", false))
-    }
     var showRecognitionBoxes by remember {
         mutableStateOf(sharedPrefs.getBoolean("show_recognition_boxes", true))
     }
     var showAccessibilityGuide by remember { mutableStateOf(false) }
+    var showUsageGuide by remember { mutableStateOf(false) }
     var objectEvidenceEnabled by remember { mutableStateOf(false) }
     var yoloInputSize by remember {
         mutableStateOf(YoloInputSize.fromPreference(sharedPrefs.getString("yolo_input_size", null)))
@@ -149,15 +169,43 @@ fun MainAppScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    if (showUsageGuide) {
+        UsageGuide(
+            strings = UsageGuideStrings.forLanguage(appLanguage),
+            common = strings.accessibilityGuide,
+            onDismiss = { showUsageGuide = false },
+            onPractice = {
+                showUsageGuide = false
+                // 桌面上有应用图标可选，最适合第一次练习。
+                context.startActivity(
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        )
+    }
+
     if (showAccessibilityGuide) {
         AccessibilitySetupGuide(
             strings = strings.accessibilityGuide,
             appName = context.getString(R.string.app_name),
             enabled = isAccessibilityEnabled,
             onDismiss = { showAccessibilityGuide = false },
+            onOpenUsage = {
+                showAccessibilityGuide = false
+                showUsageGuide = true
+            },
             onOpenSettings = {
                 try {
-                    accessibilityLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    accessibilityLauncher.launch(accessibilitySettingsIntent(context))
+                    // 系统设置会盖住教程，用提示把接下来要点的位置带过去。
+                    Toast.makeText(
+                        context,
+                        strings.accessibilityGuide.settingsHint
+                            .replace("{app}", context.getString(R.string.app_name)),
+                        Toast.LENGTH_LONG
+                    ).show()
                 } catch (_: ActivityNotFoundException) {
                     Toast.makeText(context, strings.accessibilityGuide.settingsUnavailable, Toast.LENGTH_LONG).show()
                 }
@@ -253,6 +301,7 @@ fun MainAppScreen() {
                     accentColor,
                     isAccessibilityEnabled,
                     openAccessibilitySettings = { showAccessibilityGuide = true },
+                    openUsageGuide = { showUsageGuide = true },
                     onRunningChange = {
                         isServiceRunning = it
                         sharedPrefs.edit().putBoolean("service_running", it).apply()
@@ -310,7 +359,6 @@ fun MainAppScreen() {
                     }
                 )
 
-                // 🚀 将自动开火状态传递给高级设置页面
                 3 -> AdvancedScreen(
                     showRecognitionBoxes = showRecognitionBoxes,
                     onShowRecognitionBoxesChange = { visible ->
@@ -321,11 +369,6 @@ fun MainAppScreen() {
                     onOpenAccessibilityGuide = { showAccessibilityGuide = true },
                     isEnabled = isServiceRunning,
                     accentColor = accentColor,
-                    isAutoClick = isAutoClick,
-                    onAutoClickChange = { newState ->
-                        isAutoClick = newState
-                        sharedPrefs.edit().putBoolean("auto_click", newState).apply()
-                    },
                     objectEvidenceEnabled = objectEvidenceEnabled,
                     onObjectEvidenceChange = { enabled ->
                         objectEvidenceEnabled = enabled
@@ -361,6 +404,7 @@ fun HomeScreen(
     accentColor: Color,
     isAccessibilityEnabled: Boolean,
     openAccessibilitySettings: () -> Unit,
+    openUsageGuide: () -> Unit,
     onRunningChange: (Boolean) -> Unit,
     navigateToTab: (Int) -> Unit,
     appLanguage: AppLanguage,
@@ -392,10 +436,19 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        TextButton(onClick = openAccessibilitySettings, modifier = Modifier.fillMaxWidth()) {
-            Text(strings.accessibilityGuide.title)
-        }
         HeroCard(isRunning, accentColor, onRunningChange)
+        Spacer(modifier = Modifier.height(16.dp))
+        NavListItem(
+            icon = Icons.Rounded.TouchApp,
+            title = UsageGuideStrings.forLanguage(appLanguage).title,
+            accentColor = accentColor
+        ) { openUsageGuide() }
+        Spacer(modifier = Modifier.height(12.dp))
+        NavListItem(
+            icon = Icons.Rounded.AccessibilityNew,
+            title = strings.accessibilityGuide.title,
+            accentColor = accentColor
+        ) { openAccessibilitySettings() }
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(text = strings.coreParameters, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.DarkGray)
@@ -587,8 +640,6 @@ fun AdvancedScreen(
     onOpenAccessibilityGuide: () -> Unit,
     isEnabled: Boolean,
     accentColor: Color,
-    isAutoClick: Boolean,
-    onAutoClickChange: (Boolean) -> Unit,
     objectEvidenceEnabled: Boolean,
     onObjectEvidenceChange: (Boolean) -> Unit,
     yoloInputSize: YoloInputSize,
@@ -627,18 +678,9 @@ fun AdvancedScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
-        // ── 自动开火 ──────────────────────────────────────
+        // ── 识别设置 ──
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(modifier = Modifier.padding(20.dp)) {
-                ToggleRow(
-                    title = strings.autoClickTitle,
-                    subtitle = if (isAutoClick) strings.autoClickEnabled else strings.autoClickDisabled,
-                    checked = isAutoClick,
-                    onCheckedChange = onAutoClickChange,
-                    accentColor = accentColor,
-                    enabled = isEnabled
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = Color(0xFFF0F0F0))
                 ToggleRow(
                     title = strings.overlapFilter,
                     subtitle = strings.overlapFilterDescription,

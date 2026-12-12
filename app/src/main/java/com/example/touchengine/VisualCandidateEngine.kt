@@ -326,7 +326,12 @@ internal class VisualCandidateEngine(
                     "supplemental=${supplementalText.size} sparseText=${sparseTextFallback.size} actions=${actionCandidates.size} " +
                     "usable=${usable.size} textEvidence=${visualCandidates.size} layout=$layoutKind pkg=$targetPackage"
             )
-            return visualCandidatesToNavNodes(usable, primaryWindowId)
+            val nodes = visualCandidatesToNavNodes(usable, primaryWindowId)
+            return if (shouldPreferStructuredList) {
+                nodes
+            } else {
+                promoteEvidenceIcons(nodes, yoloCandidates, visualCandidates, targetPackage, primaryWindowId)
+            }
         }
         val cardCount = structureCandidates.count {
             it.kind == VisualCandidateKind.CARD_TARGET || it.kind == VisualCandidateKind.LIST_ITEM_TARGET
@@ -343,8 +348,101 @@ internal class VisualCandidateEngine(
             shouldPreferStructuredList = false,
             hardLimit = if (actionOnly) 18 else null
         )
-        return visualCandidatesToNavNodes(usable, primaryWindowId)
+        return promoteEvidenceIcons(
+            visualCandidatesToNavNodes(usable, primaryWindowId),
+            yoloCandidates,
+            visualCandidates,
+            targetPackage,
+            primaryWindowId
+        )
     }
+
+    /**
+     * 置信度不足以单独成为焦点的图标，只有与正下方合格文字互为最佳配对时才升级，
+     * 并直接输出“图标＋文字”一个节点；没有配对的图标仍只作为调试证据。
+     */
+    private fun promoteEvidenceIcons(
+        nodes: List<NavNode>,
+        yoloCandidates: List<YoloVisualCandidate>,
+        ocrCandidates: List<VisualOcrCandidate>,
+        targetPackage: String?,
+        primaryWindowId: Int
+    ): List<NavNode> {
+        val icons = yoloCandidates.filter { candidate ->
+            val label = normalizedYoloClass(candidate.label)
+            (label == "icon" || label == "image") && isIconLikeGeometry(candidate.bounds, context.density)
+        }
+        if (icons.none { it.tier == YoloEvidenceTier.FUSION }) return nodes
+
+        // 原生控件或已成立的视觉控件已经覆盖的位置，不再制造第二个入口。
+        val covered = context.accessibilityNodes
+            .filterNot { it.origin == NavNodeOrigin.VISION }
+            .map { it.bounds } +
+            nodes.filter {
+                it.sourceSet != setOf(TargetSource.OCR) && it.visualEvidence?.role != TargetRole.CARD &&
+                    it.visualEvidence?.yoloClass !in GROUP_YOLO_CLASSES
+            }.map { it.bounds }
+        val policy = OcrNavigationAdmissionPolicy()
+        val admission = ocrAdmissionContext(targetPackage)
+        val labels = ocrCandidates.filter { label ->
+            val text = normalizedVisualText(label.text)
+            text.length <= 12 && text.any(Char::isLetter) &&
+                policy.evaluate(label, admission).decision == OcrAdmissionDecision.DIRECT &&
+                covered.none { containsMost(it, label.bounds, 0.50f) }
+        }
+        if (labels.isEmpty()) return nodes
+
+        fun cost(icon: YoloVisualCandidate, label: VisualOcrCandidate): Float? =
+            iconLabelBelowCost(icon.bounds, label.bounds, context.density, screenHeight)
+        val promoted = icons.filter { it.tier == YoloEvidenceTier.FUSION }.mapNotNull { icon ->
+            if (covered.any { containsMost(it, icon.bounds, 0.50f) }) return@mapNotNull null
+            val label = labels.filter { cost(icon, it) != null }.minByOrNull { cost(icon, it)!! }
+                ?: return@mapNotNull null
+            // 可靠图标也参与竞争，低置信度图标不能抢走它的文字。
+            val owner = icons.filter { cost(it, label) != null }
+                .minWithOrNull(compareBy<YoloVisualCandidate> { cost(it, label)!! }.thenByDescending { it.score })
+            if (owner !== icon) return@mapNotNull null
+            val text = normalizedVisualText(label.text)
+            val sources = setOf(TargetSource.YOLO, TargetSource.OCR)
+            NavNode(
+                bounds = Rect(icon.bounds).apply { union(label.bounds) },
+                description = text,
+                windowId = primaryWindowId,
+                origin = NavNodeOrigin.VISION,
+                clickMethod = ClickMethod.GESTURE_CENTER,
+                sourceSet = sources,
+                visualEvidence = VisualTargetEvidence(
+                    sources = sources,
+                    yoloClass = normalizedYoloClass(icon.label),
+                    yoloConfidence = icon.score,
+                    ocrText = text,
+                    role = TargetRole.ICON_ENTRY,
+                    score = 75 + (icon.score * 20f).roundToInt(),
+                    clickMethod = ClickMethod.GESTURE_CENTER,
+                    directEligible = true,
+                    mergeRelations = setOf(FusionMergeRelation.ICON_LABEL_PAIR)
+                ),
+                interactionBounds = Rect(icon.bounds)
+            )
+        }
+        if (promoted.isEmpty()) return nodes
+        val remaining = nodes.filterNot { node ->
+            node.sourceSet == setOf(TargetSource.OCR) &&
+                promoted.any { containsMost(it.bounds, node.bounds, 0.78f) }
+        }
+        return (remaining + promoted).sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+    }
+
+    private fun ocrAdmissionContext(targetPackage: String?) = OcrAdmissionContext(
+        screenWidth = screenWidth,
+        screenHeight = screenHeight,
+        density = context.density,
+        keyboardTop = context.keyboardTop,
+        visualOcclusionBounds = context.visualOcclusionBounds,
+        targetPackage = targetPackage,
+        douyinScene = context.douyinScene,
+        regionPolicy = context.regionPolicy
+    )
 
     /**
      * 快速路径：ACTION 级 YOLO 完成后即可生成可导航节点，不依赖 OCR 文本或融合结果。
@@ -407,16 +505,7 @@ internal class VisualCandidateEngine(
             .maxByOrNull { it.value }
             ?.key ?: 0
         val admissionPolicy = OcrNavigationAdmissionPolicy()
-        val admissionContext = OcrAdmissionContext(
-            screenWidth = screenWidth,
-            screenHeight = screenHeight,
-            density = context.density,
-            keyboardTop = context.keyboardTop,
-            visualOcclusionBounds = context.visualOcclusionBounds,
-            targetPackage = targetPackage,
-            douyinScene = context.douyinScene,
-            regionPolicy = context.regionPolicy
-        )
+        val admissionContext = ocrAdmissionContext(targetPackage)
         val rowCandidates = buildTrailingGlyphRowCandidates(candidates)
         val evaluations = (candidates + rowCandidates).map { candidate ->
             candidate to admissionPolicy.evaluate(candidate, admissionContext)
@@ -590,6 +679,11 @@ internal class VisualCandidateEngine(
         second: VisualOcrCandidate
     ): Boolean {
         if (!sameVisualCompetitionFamily(first.kind, second.kind)) return false
+        // 底部导航/分页栏的整条外框不能淘汰里面的单个入口，由融合阶段决定是否拆开。
+        if ((first.yoloClass in GROUP_YOLO_CLASSES) != (second.yoloClass in GROUP_YOLO_CLASSES)) {
+            val (group, item) = if (first.yoloClass in GROUP_YOLO_CLASSES) first to second else second to first
+            if (group.bounds.areaLong() > item.bounds.areaLong() * 2L) return false
+        }
         val a = first.bounds
         val b = second.bounds
         val overlapOverSmaller = overlapArea(a, b) /

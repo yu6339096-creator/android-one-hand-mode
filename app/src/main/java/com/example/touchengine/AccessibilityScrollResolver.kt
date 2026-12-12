@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
 internal class AccessibilityScrollResolver(
     private val windowsProvider: () -> List<AccessibilityWindowInfo>?,
     private val primaryRootProvider: () -> AccessibilityNodeInfo?,
-    private val servicePackageProvider: () -> String,
+    private val ownWindowPolicy: OwnWindowPolicy,
     private val homePackageProvider: () -> String?,
     private val screenWidth: Int,
     private val screenHeight: Int
@@ -190,7 +190,7 @@ internal class AccessibilityScrollResolver(
                 for (window in sortedWindows) {
                     if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                     val root = window.root ?: continue
-                    if (root.packageName?.toString() == servicePackageProvider()) {
+                    if (ownWindowPolicy.excludesAppWindow(root.packageName?.toString())) {
                         root.recycle()
                         continue
                     }

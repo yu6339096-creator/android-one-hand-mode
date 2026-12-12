@@ -31,6 +31,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -51,6 +52,22 @@ import kotlin.math.roundToInt
  */
 /** 选中目标后等待确认点击的时长；超时后焦点框消失。 */
 internal const val CONFIRM_TIMEOUT_MS = 6_000L
+
+/** 摇杆推住不动时的导航节拍，约等于 60Hz 的一帧。 */
+private const val NAV_TICK_MS = 16L
+
+/** 确认状态的呼吸动画。只在等待确认时进入组合，平时不占用每一帧。 */
+@Composable
+private fun rememberBreath(): Pair<State<Float>, State<Float>> {
+    val transition = rememberInfiniteTransition(label = "breath")
+    val spec = infiniteRepeatable<Float>(
+        animation  = tween(900, easing = FastOutSlowInEasing),
+        repeatMode = RepeatMode.Reverse
+    )
+    val alpha = transition.animateFloat(1f, 0.2f, spec, label = "breathAlpha")
+    val scale = transition.animateFloat(1f, 1.2f, spec, label = "breathScale")
+    return alpha to scale
+}
 
 internal class TouchEngineUI(private val service: TouchEngineService) {
 
@@ -153,35 +170,19 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
         )
         val edgeTranslationX = 0f
 
-        val breathTransition = rememberInfiniteTransition(label = "breath")
-        val breathAlpha by breathTransition.animateFloat(
-            initialValue  = 1f,
-            targetValue   = 0.2f,
-            animationSpec = infiniteRepeatable(
-                animation  = tween(900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breathAlpha"
-        )
-        val breathScale by breathTransition.animateFloat(
-            initialValue  = 1f,
-            targetValue   = 1.2f,
-            animationSpec = infiniteRepeatable(
-                animation  = tween(900, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breathScale"
-        )
-        val animBallX by animateFloatAsState(
-            targetValue   = ballOffsetX,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label         = "ballX"
-        )
-        val animBallY by animateFloatAsState(
-            targetValue   = ballOffsetY,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label         = "ballY"
-        )
+        val breath = if (isConfirmPending) rememberBreath() else null
+
+        // 用 snapshotFlow 读取小球位置，手指移动时只更新绘制层，不重组整个摇杆。
+        val animBallX = remember { Animatable(0f) }
+        val animBallY = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            val ballSpring = spring<Float>(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+            launch { snapshotFlow { ballOffsetX }.collectLatest { animBallX.animateTo(it, ballSpring) } }
+            launch { snapshotFlow { ballOffsetY }.collectLatest { animBallY.animateTo(it, ballSpring) } }
+        }
 
         LaunchedEffect(windowX, windowY) {
             joystickParams.x = windowX.roundToInt()
@@ -366,7 +367,9 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                         var lastDragX          = 0f
                         var lastDragY          = 0f
                         var maxDragDist        = 0f
-                        var lastInputEventMs   = System.currentTimeMillis()
+                        var rawDx              = 0f
+                        var rawDy              = 0f
+                        var lastLoopMs         = SystemClock.uptimeMillis()
                         var gestureSlowEvents  = 0
 
                         val longPressJob = scope.launch {
@@ -378,15 +381,24 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
 
                         try {
                             do {
-                                val event  = awaitPointerEvent()
-                                val inputEventMs = System.currentTimeMillis()
-                                if (dragStarted && inputEventMs - lastInputEventMs > 32L) {
+                                // 手指推住不动时系统不再发送移动事件。用固定节拍继续驱动导航引擎，
+                                // 否则首跳和连跳要等下一次手指抖动才会发生，看起来就是卡顿。
+                                val event = if (dragStarted && !longPressTriggered) {
+                                    withTimeoutOrNull(NAV_TICK_MS) { awaitPointerEvent() }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+                                // 有节拍后，间隔明显超过一帧就说明主线程真的被堵住了。
+                                val loopMs = SystemClock.uptimeMillis()
+                                if (dragStarted && !longPressTriggered && loopMs - lastLoopMs > 48L) {
                                     gestureSlowEvents++
                                 }
-                                lastInputEventMs = inputEventMs
-                                val change = event.changes.first()
-                                val rawDx   = change.position.x - down.position.x
-                                val rawDy   = change.position.y - down.position.y
+                                lastLoopMs = loopMs
+                                val change = event?.changes?.first()
+                                if (change != null) {
+                                    rawDx = change.position.x - down.position.x
+                                    rawDy = change.position.y - down.position.y
+                                }
                                 val rawDist = hypot(rawDx, rawDy)
 
                                 if (!dragStarted && rawDist > viewConfig.touchSlop) {
@@ -397,9 +409,9 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                 if (dragStarted) {
                                     if (longPressTriggered) {
                                         // ── 窗口拖拽模式 ──────────────────────
-                                        windowX = (windowX + change.positionChange().x)
+                                        windowX = (windowX + (change?.positionChange()?.x ?: 0f))
                                             .coerceIn(0f, screenWidth - baseSizePx)
-                                        windowY = (windowY + change.positionChange().y)
+                                        windowY = (windowY + (change?.positionChange()?.y ?: 0f))
                                             .coerceIn(0f, (screenHeight - baseSizePx).toFloat())
                                         ballOffsetX = 0f
                                         ballOffsetY = 0f
@@ -426,7 +438,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                                 stopPlanB()
                                                 dragStartNode = null
                                             }
-                                            change.consume()
+                                            change?.consume()
                                             continue
                                         }
 
@@ -520,9 +532,9 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                             }
                                         }
                                     }
-                                    change.consume()
+                                    change?.consume()
                                 }
-                            } while (event.changes.any { it.pressed })
+                            } while (event == null || event.changes.any { it.pressed })
                         } finally {
                             longPressJob.cancel()
                             isPressed        = false
@@ -617,12 +629,12 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                 modifier = Modifier
                     .size(ballSizeDp)
                     .graphicsLayer {
-                        translationX = animBallX
-                        translationY = animBallY
-                        if (isConfirmPending) {
-                            alpha  = breathAlpha
-                            scaleX = breathScale
-                            scaleY = breathScale
+                        translationX = animBallX.value
+                        translationY = animBallY.value
+                        if (breath != null) {
+                            alpha  = breath.first.value
+                            scaleX = breath.second.value
+                            scaleY = breath.second.value
                         }
                     }
                     .background(

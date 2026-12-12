@@ -27,7 +27,7 @@ class AccessibilityTreeParser(private val host: Host) {
         val screenWidth: Int
         val screenHeight: Int
         val screenArea: Int
-        val servicePackageName: String       // Service 自身包名，用于过滤自身悬浮窗
+        val ownWindowPolicy: OwnWindowPolicy  // 过滤自身悬浮窗，以及不在前台的自身页面
         fun accessibilityWindowsSnapshot(): List<AccessibilityWindowInfo>?
         fun obtainPrimaryContentRoot(): AccessibilityNodeInfo?
         fun activeTargetPackage(): String?
@@ -73,8 +73,8 @@ class AccessibilityTreeParser(private val host: Host) {
             for (window in sortedWins) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = window.root ?: continue
-                // 跳过 Service 自身的悬浮球和高亮框窗口，避免自干扰
-                if (root.packageName?.toString() == host.servicePackageName) {
+                val rootPackage = root.packageName?.toString()
+                if (host.ownWindowPolicy.excludesAppWindow(rootPackage)) {
                     root.recycle()
                     continue
                 }
@@ -87,6 +87,8 @@ class AccessibilityTreeParser(private val host: Host) {
                 } finally {
                     root.recycle()
                 }
+                // 本应用的教程和菜单会盖住设置页，只取最上层，避免选到后面的按钮。
+                if (host.ownWindowPolicy.isOwn(rootPackage)) break
             }
         }
         return allNodes.distinctBy {

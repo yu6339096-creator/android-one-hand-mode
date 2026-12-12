@@ -53,7 +53,7 @@ internal class TargetFusionEngine {
         val candidates = rawCandidates.filter { candidate ->
             isCandidateAllowedForFinalTarget(candidate, rawCandidates, context)
         }
-        val mergedCandidates = mergeCandidateTargets(candidates, context)
+        val mergedCandidates = mergeCandidateTargets(separateVisualContainers(candidates), context)
         val finalTargets = mergedCandidates.mapNotNull { candidate ->
             promoteCandidateToFinalTarget(candidate, context)
         }
@@ -99,6 +99,7 @@ internal class TargetFusionEngine {
                 listItemFinalCount = listItemFinalCount,
                 containedLabelMergeCount = mergeRelations.count { it == FusionMergeRelation.CONTAINED_LABEL },
                 iconLabelPairCount = mergeRelations.count { it == FusionMergeRelation.ICON_LABEL_PAIR },
+                valueLabelPairCount = mergeRelations.count { it == FusionMergeRelation.VALUE_LABEL_PAIR },
                 keptInnerActionCount = mergeRelations.count { it == FusionMergeRelation.KEEP_INNER_ACTION },
                 overlapDuplicateCount = mergeRelations.count { it == FusionMergeRelation.OVERLAP_DUPLICATE }
             )
@@ -123,18 +124,93 @@ internal class TargetFusionEngine {
                 .thenBy { it.node.bounds.top }
                 .thenBy { it.node.bounds.left }
         )
-        val kept = mutableListOf<FinalTarget>()
-        ordered.forEach { candidate ->
-            val conflictIndex = kept.indexOfFirst { existing ->
-                finalTargetsCompete(existing, candidate)
+        return mergeUntilDistinct(
+            ordered = ordered,
+            boundsOf = { it.node.bounds },
+            conflicts = ::finalTargetsCompete,
+            merge = ::mergeFinalTargets
+        )
+    }
+
+    /**
+     * 逐个并入已保留目标：有多个冲突时先并入重叠最多的一个；合并改变了几何后继续复查，
+     * 直到不再冲突，避免新框仍与另一个已保留的框重叠。每次合并都会减少一个目标，必然结束。
+     */
+    private fun <T> mergeUntilDistinct(
+        ordered: List<T>,
+        boundsOf: (T) -> Rect,
+        conflicts: (T, T) -> Boolean,
+        merge: (T, T) -> T
+    ): List<T> {
+        val kept = mutableListOf<T>()
+        ordered.forEach { incoming ->
+            var current = incoming
+            while (true) {
+                var bestIndex = -1
+                var bestOverlap = -1f
+                kept.forEachIndexed { index, existing ->
+                    if (conflicts(existing, current)) {
+                        val overlap = rectIou(boundsOf(existing), boundsOf(current))
+                        if (overlap > bestOverlap) {
+                            bestIndex = index
+                            bestOverlap = overlap
+                        }
+                    }
+                }
+                if (bestIndex < 0) break
+                current = merge(kept.removeAt(bestIndex), current)
             }
-            if (conflictIndex < 0) {
-                kept += candidate
-            } else {
-                kept[conflictIndex] = mergeFinalTargets(kept[conflictIndex], candidate)
-            }
+            kept += current
         }
         return kept
+    }
+
+    /**
+     * 一个视觉大框里若有两个以上并列入口，它只是容器，不能把这些入口吞成一个焦点。
+     * - 普通控件框：里面有两个以上原生控件时去掉外框，原生控件已能到达全部入口。
+     * - 底部导航/分页栏：里面有两个以上左右并列的文字或图标时同样去掉外框。
+     * - 卡片：卡片自身可能也能点，因此保留卡片，同时保留里面的原生控件。
+     */
+    private fun separateVisualContainers(candidates: List<CandidateTarget>): List<CandidateTarget> {
+        val droppedGroups = mutableSetOf<Int>()
+        val independentNatives = mutableSetOf<Int>()
+        candidates.forEachIndexed { groupIndex, group ->
+            if (TargetSource.ACCESSIBILITY in group.sourceSet || group.role == TargetRole.LIST_ITEM) {
+                return@forEachIndexed
+            }
+            val groupArea = group.bounds.areaLong()
+            val inner = candidates.indices.filter { index ->
+                val child = candidates[index]
+                index != groupIndex && child.node.windowId == group.node.windowId &&
+                    child.bounds.areaLong() * 2L < groupArea &&
+                    containsMost(group.bounds, child.bounds, 0.82f)
+            }
+            if (inner.size < 2) return@forEachIndexed
+            val natives = inner.filter { TargetSource.ACCESSIBILITY in candidates[it].sourceSet }
+            if (hasSeparatePair(natives.map { candidates[it].bounds }, sideBySideOnly = false)) {
+                if (group.role == TargetRole.CARD) independentNatives += natives else droppedGroups += groupIndex
+            } else if (group.evidence?.yoloClass in GROUP_YOLO_CLASSES &&
+                hasSeparatePair(inner.map { candidates[it].bounds }, sideBySideOnly = true)
+            ) {
+                droppedGroups += groupIndex
+            }
+        }
+        if (droppedGroups.isEmpty() && independentNatives.isEmpty()) return candidates
+        return candidates.mapIndexedNotNull { index, candidate ->
+            when (index) {
+                in droppedGroups -> null
+                in independentNatives -> candidate.withMergeRelation(FusionMergeRelation.KEEP_INNER_ACTION)
+                else -> candidate
+            }
+        }
+    }
+
+    private fun hasSeparatePair(bounds: List<Rect>, sideBySideOnly: Boolean): Boolean {
+        for (i in bounds.indices) for (j in i + 1 until bounds.size) {
+            if (intersectionWidth(bounds[i], bounds[j]) == 0) return true
+            if (!sideBySideOnly && intersectionHeight(bounds[i], bounds[j]) == 0) return true
+        }
+        return false
     }
 
     /**
@@ -545,29 +621,28 @@ internal class TargetFusionEngine {
         context: TargetFusionContext
     ): List<CandidateTarget> {
         val containedLabelsMerged = absorbContainedOcrLabels(candidates, context)
+        // 顺序固定：先图标＋下方文字，再数值＋名称，最后才是紧贴文字的行内小图标。
+        // 已配对的文字不再是独立标签，因此不会被后面的规则重复使用。
         val iconLabelsMerged = mergeIconLabelPairs(containedLabelsMerged, context)
-        val ordered = iconLabelsMerged.sortedWith(
-            compareByDescending<CandidateTarget> { candidatePriorityHint(it, context) }
-                .thenByDescending { it.confidence }
-                .thenBy { it.bounds.top }
-                .thenBy { it.bounds.left }
+        val valueLabelsMerged = mergeValueLabelPairs(iconLabelsMerged, context)
+        val inlineIconsMerged = mergeInlineIconLabelPairs(valueLabelsMerged, context)
+        val ordered = inlineIconsMerged
+            .map { it to candidatePriorityHint(it, context) }
+            .sortedWith(
+                compareByDescending<Pair<CandidateTarget, Int>> { it.second }
+                    .thenByDescending { it.first.confidence }
+                    .thenBy { it.first.bounds.top }
+                    .thenBy { it.first.bounds.left }
+            )
+            .map { it.first }
+        val kept = mergeUntilDistinct(
+            ordered = ordered,
+            boundsOf = { it.bounds },
+            conflicts = { first, second -> shouldMergeCandidateTargets(first, second, context) },
+            merge = { first, second ->
+                mergeCandidatePair(first, second, context, FusionMergeRelation.OVERLAP_DUPLICATE)
+            }
         )
-        val kept = mutableListOf<CandidateTarget>()
-        ordered.forEach { candidate ->
-            val overlappingIndex = kept.indexOfFirst { existing ->
-                shouldMergeCandidateTargets(existing, candidate, context)
-            }
-            if (overlappingIndex < 0) {
-                kept.add(candidate)
-            } else {
-                kept[overlappingIndex] = mergeCandidatePair(
-                    kept[overlappingIndex],
-                    candidate,
-                    context,
-                    FusionMergeRelation.OVERLAP_DUPLICATE
-                )
-            }
-        }
         return suppressWeChatRowFragments(
             suppressOverlappingVisualCards(kept, context),
             context
@@ -585,7 +660,7 @@ internal class TargetFusionEngine {
         candidates.forEachIndexed { labelIndex, label ->
             if (!isPairableOcrLabel(label)) return@forEachIndexed
             val possibleParents = candidates.mapIndexedNotNull { parentIndex, parent ->
-                if (parentIndex == labelIndex || !isContainedLabelParent(parent, label)) {
+                if (parentIndex == labelIndex || !isContainedLabelParent(parent, label, context)) {
                     return@mapIndexedNotNull null
                 }
                 parentIndex to parent
@@ -631,74 +706,186 @@ internal class TargetFusionEngine {
         }
     }
 
-    private data class IconLabelMatch(
-        val iconIndex: Int,
+    private data class PairMatch(
+        val anchorIndex: Int,
         val labelIndex: Int,
         val cost: Float
     )
 
+    /** 图标或小图片＋正下方文字 → 一个入口，点击仍落在图标上。 */
     private fun mergeIconLabelPairs(
         candidates: List<CandidateTarget>,
         context: TargetFusionContext
+    ): List<CandidateTarget> = mergeReciprocalPairs(
+        candidates = candidates,
+        isAnchor = { isPairableIcon(it, context) },
+        isLabel = ::isPairableOcrLabel,
+        cost = { icon, label ->
+            iconLabelBelowCost(icon.bounds, label.bounds, context.density, context.screenHeight)
+        },
+        merge = { icon, label ->
+            mergeCandidatePair(
+                icon,
+                label,
+                context,
+                FusionMergeRelation.ICON_LABEL_PAIR,
+                geometryOwner = icon,
+                displayBounds = Rect(icon.bounds).apply { union(label.bounds) },
+                interactionBounds = icon.node.interactionBounds ?: icon.bounds,
+                forcedText = label.text,
+                forcedRole = TargetRole.ICON_ENTRY
+            )
+        }
+    )
+
+    /** “优惠券 / 12张”“1319 / 天猫积分”：数值没有独立含义，归入上方或下方的名称。 */
+    private fun mergeValueLabelPairs(
+        candidates: List<CandidateTarget>,
+        context: TargetFusionContext
+    ): List<CandidateTarget> = mergeReciprocalPairs(
+        candidates = candidates,
+        isAnchor = { TargetSource.ACCESSIBILITY !in it.sourceSet && isCompactValueText(it.text.orEmpty()) },
+        isLabel = { isPairableOcrLabel(it) && it.text.orEmpty().none(Char::isDigit) },
+        cost = { value, label -> valueLabelCost(value.bounds, label.bounds, context) },
+        merge = { value, label ->
+            mergeCandidatePair(
+                label,
+                value,
+                context,
+                FusionMergeRelation.VALUE_LABEL_PAIR,
+                geometryOwner = label,
+                displayBounds = Rect(value.bounds).apply { union(label.bounds) },
+                interactionBounds = label.node.interactionBounds ?: label.bounds,
+                forcedText = label.text,
+                forcedRole = label.role
+            )
+        }
+    )
+
+    /**
+     * 紧贴文字左侧、与文字差不多高的小图标属于这段文字。
+     * “搜索”“关注”等明确动作除外：它左边的图标（如拍照）往往是另一个功能。
+     */
+    private fun mergeInlineIconLabelPairs(
+        candidates: List<CandidateTarget>,
+        context: TargetFusionContext
+    ): List<CandidateTarget> = mergeReciprocalPairs(
+        candidates = candidates,
+        isAnchor = {
+            it.role == TargetRole.ICON_ENTRY && it.sourceSet == setOf(TargetSource.YOLO)
+        },
+        isLabel = {
+            isPairableOcrLabel(it) && !EdgeInteractionRules.isActionableVisualText(it.text.orEmpty())
+        },
+        cost = { icon, label -> inlineIconCost(icon.bounds, label.bounds, context) },
+        merge = { icon, label ->
+            mergeCandidatePair(
+                label,
+                icon,
+                context,
+                FusionMergeRelation.ICON_LABEL_PAIR,
+                geometryOwner = label,
+                displayBounds = Rect(icon.bounds).apply { union(label.bounds) },
+                interactionBounds = label.node.interactionBounds ?: label.bounds,
+                forcedText = label.text,
+                forcedRole = label.role
+            )
+        }
+    )
+
+    /** 双向最近匹配：只有双方互为最佳时才合并，防止跨列或链式合并。 */
+    private fun mergeReciprocalPairs(
+        candidates: List<CandidateTarget>,
+        isAnchor: (CandidateTarget) -> Boolean,
+        isLabel: (CandidateTarget) -> Boolean,
+        cost: (CandidateTarget, CandidateTarget) -> Float?,
+        merge: (CandidateTarget, CandidateTarget) -> CandidateTarget
     ): List<CandidateTarget> {
         if (candidates.size < 2) return candidates
-        val iconIndices = candidates.indices.filter { isPairableIcon(candidates[it]) }
-        val labelIndices = candidates.indices.filter { isPairableOcrLabel(candidates[it]) }
-        if (iconIndices.isEmpty() || labelIndices.isEmpty()) return candidates
-
-        val matches = iconIndices.flatMap { iconIndex ->
+        val labelIndices = candidates.indices.filter { isLabel(candidates[it]) }
+        if (labelIndices.isEmpty()) return candidates
+        val anchorIndices = candidates.indices.filter { isAnchor(candidates[it]) }
+        val matches = anchorIndices.flatMap { anchorIndex ->
             labelIndices.mapNotNull { labelIndex ->
-                iconLabelCost(candidates[iconIndex], candidates[labelIndex], context)?.let { cost ->
-                    IconLabelMatch(iconIndex, labelIndex, cost)
+                val anchor = candidates[anchorIndex]
+                val label = candidates[labelIndex]
+                if (anchorIndex == labelIndex || anchor.node.windowId != label.node.windowId) {
+                    return@mapNotNull null
                 }
+                cost(anchor, label)?.let { PairMatch(anchorIndex, labelIndex, it) }
             }
         }
         if (matches.isEmpty()) return candidates
-        val bestByIcon = matches.groupBy { it.iconIndex }.mapValues { (_, values) ->
-            values.minWith(compareBy<IconLabelMatch> { it.cost }.thenBy { it.labelIndex })
+        val bestByAnchor = matches.groupBy { it.anchorIndex }.mapValues { (_, values) ->
+            values.minWith(compareBy<PairMatch> { it.cost }.thenBy { it.labelIndex })
         }
         val bestByLabel = matches.groupBy { it.labelIndex }.mapValues { (_, values) ->
-            values.minWith(compareBy<IconLabelMatch> { it.cost }.thenBy { it.iconIndex })
+            values.minWith(compareBy<PairMatch> { it.cost }.thenBy { it.anchorIndex })
         }
-        val reciprocal = bestByIcon.values.filter { match ->
-            bestByLabel[match.labelIndex]?.iconIndex == match.iconIndex
-        }.associateBy { it.iconIndex }
+        val reciprocal = bestByAnchor.filterValues { match ->
+            bestByLabel[match.labelIndex]?.anchorIndex == match.anchorIndex
+        }
         if (reciprocal.isEmpty()) return candidates
-        val pairedLabels = reciprocal.values.map { it.labelIndex }.toSet()
+        val pairedLabels = reciprocal.values.mapTo(mutableSetOf()) { it.labelIndex }
 
         return candidates.mapIndexedNotNull { index, candidate ->
-            when {
-                index in pairedLabels -> null
-                index in reciprocal -> {
-                    val label = candidates[reciprocal.getValue(index).labelIndex]
-                    val union = Rect(candidate.bounds).apply { union(label.bounds) }
-                    mergeCandidatePair(
-                        candidate,
-                        label,
-                        context,
-                        FusionMergeRelation.ICON_LABEL_PAIR,
-                        geometryOwner = candidate,
-                        displayBounds = union,
-                        interactionBounds = candidate.node.interactionBounds ?: candidate.bounds,
-                        forcedText = label.text,
-                        forcedRole = TargetRole.ICON_ENTRY
-                    )
-                }
+            when (index) {
+                in pairedLabels -> null
+                in reciprocal -> merge(candidate, candidates[reciprocal.getValue(index).labelIndex])
                 else -> candidate
             }
         }
     }
 
-    private fun isContainedLabelParent(parent: CandidateTarget, label: CandidateTarget): Boolean {
+    private fun valueLabelCost(value: Rect, label: Rect, context: TargetFusionContext): Float? {
+        val gap = maxOf(label.top - value.bottom, value.top - label.bottom)
+        val maxGap = maxOf(dpToPx(12f, context), (minOf(value.height(), label.height()) * 0.7f).roundToInt())
+        if (gap !in -dpToPx(3f, context)..maxGap) return null
+        val centerDelta = abs(value.exactCenterX() - label.exactCenterX())
+        val maxCenterDelta = maxOf(
+            dpToPx(8f, context).toFloat(),
+            minOf(value.width(), label.width()) * 0.30f
+        )
+        if (centerDelta > maxCenterDelta) return null
+        val union = Rect(value).apply { union(label) }
+        if (union.width() > context.screenWidth * 0.30f || union.height() > context.screenHeight * 0.08f) return null
+        return gap.coerceAtLeast(0) / maxGap.toFloat() + centerDelta / maxCenterDelta
+    }
+
+    private fun inlineIconCost(icon: Rect, label: Rect, context: TargetFusionContext): Float? {
+        val maxGap = dpToPx(6f, context)
+        val gap = label.left - icon.right
+        if (gap !in -dpToPx(2f, context)..maxGap) return null
+        if (icon.height() > label.height() * 1.8f || icon.width() > label.height() * 1.8f) return null
+        val centerDelta = abs(icon.exactCenterY() - label.exactCenterY())
+        val maxCenterDelta = label.height() * 0.35f
+        if (centerDelta > maxCenterDelta) return null
+        return gap.coerceAtLeast(0) / maxGap.toFloat() + centerDelta / maxCenterDelta.coerceAtLeast(1f)
+    }
+
+    private fun isContainedLabelParent(
+        parent: CandidateTarget,
+        label: CandidateTarget,
+        context: TargetFusionContext
+    ): Boolean {
         if (parent.node.windowId != label.node.windowId) return false
         val accessibilityStructure = TargetSource.ACCESSIBILITY in parent.sourceSet &&
             parent.role == TargetRole.UNKNOWN
         if (!parent.clickable ||
-            (parent.role !in CONTAINED_LABEL_PARENT_ROLES && !accessibilityStructure)
+            (parent.role !in CONTAINED_LABEL_PARENT_ROLES && !accessibilityStructure &&
+                !isCompactVisualCard(parent, context))
         ) return false
         if (parent.bounds.areaLong() <= label.bounds.areaLong()) return false
         if (parent.sourceSet == setOf(TargetSource.OCR)) return false
         return overlapOverSmaller(parent.bounds, label.bounds) >= 0.78f
+    }
+
+    /** 小图片或小卡片本身就是一个入口（如红包图、竖排“全部权益”），不是装着多个动作的大卡片。 */
+    private fun isCompactVisualCard(candidate: CandidateTarget, context: TargetFusionContext): Boolean {
+        return candidate.role == TargetRole.CARD &&
+            TargetSource.YOLO in candidate.sourceSet &&
+            candidate.bounds.width() <= context.screenWidth * 0.26f &&
+            candidate.bounds.height() <= context.screenHeight * 0.08f
     }
 
     private fun shouldKeepIndependentInnerAction(
@@ -709,6 +896,10 @@ internal class TargetFusionEngine {
         val text = normalizedVisualText(label.text.orEmpty())
         if (!EdgeInteractionRules.isActionableVisualText(text)) return false
         if (parent.role == TargetRole.LIST_ITEM) return true
+        // 已与这段文字配成一个入口，重新识别到同一文字时不能再次拆开。
+        if (FusionMergeRelation.ICON_LABEL_PAIR in parent.mergeRelations &&
+            normalizedVisualText(parent.text.orEmpty()) == text
+        ) return false
         val compactParent = parent.role in setOf(TargetRole.ACTION, TargetRole.ICON_ENTRY, TargetRole.RIGHT_RAIL) &&
             parent.bounds.areaLong() <= label.bounds.areaLong() * 6L &&
             parent.bounds.height() <= context.screenHeight * 0.12f
@@ -722,34 +913,17 @@ internal class TargetFusionEngine {
         return text.isNotBlank() && text.length <= 12 && text.any(Char::isLetter)
     }
 
-    private fun isPairableIcon(candidate: CandidateTarget): Boolean {
+    private fun isPairableIcon(candidate: CandidateTarget, context: TargetFusionContext): Boolean {
+        if (FusionMergeRelation.ICON_LABEL_PAIR in candidate.mergeRelations) return false
+        // 彩色宫格图标常被识别成 image/card；尺寸像图标且自身没有文字时按图标配对。
+        if (candidate.role == TargetRole.CARD) {
+            return candidate.sourceSet == setOf(TargetSource.YOLO) &&
+                isIconLikeGeometry(candidate.bounds, context.density)
+        }
         if (candidate.role != TargetRole.ICON_ENTRY) return false
         if (TargetSource.YOLO in candidate.sourceSet || TargetSource.ACCESSIBILITY in candidate.sourceSet) return true
         val text = normalizedVisualText(candidate.text.orEmpty())
         return TargetSource.OCR in candidate.sourceSet && text.none(Char::isLetter)
-    }
-
-    private fun iconLabelCost(
-        icon: CandidateTarget,
-        label: CandidateTarget,
-        context: TargetFusionContext
-    ): Float? {
-        if (icon.node.windowId != label.node.windowId) return null
-        val minGap = -dpToPx(4f, context)
-        val maxGap = maxOf(dpToPx(16f, context), (icon.bounds.height() * 0.45f).roundToInt())
-        val verticalGap = label.bounds.top - icon.bounds.bottom
-        if (verticalGap !in minGap..maxGap) return null
-        val centerDelta = abs(icon.bounds.exactCenterX() - label.bounds.exactCenterX())
-        val maxCenterDelta = maxOf(
-            dpToPx(12f, context).toFloat(),
-            maxOf(icon.bounds.width(), label.bounds.width()) * 0.35f
-        )
-        if (centerDelta > maxCenterDelta) return null
-        val union = Rect(icon.bounds).apply { union(label.bounds) }
-        val maxUnionWidth = maxOf(dpToPx(96f, context), (icon.bounds.width() * 2.5f).roundToInt())
-        if (union.width() > maxUnionWidth || union.height() > context.screenHeight * 0.14f) return null
-        return verticalGap.coerceAtLeast(0) / maxGap.toFloat().coerceAtLeast(1f) +
-            centerDelta / maxCenterDelta.coerceAtLeast(1f)
     }
 
     private fun semanticLabelScore(text: String): Int {
@@ -944,7 +1118,11 @@ internal class TargetFusionEngine {
         context: TargetFusionContext
     ): Boolean {
         if (a.node.windowId != b.node.windowId) return false
-        if (keptInnerActionPair(a.node, b.node)) return false
+        // 除微信整行的中心线规则外，不相交的两个框不可能是重复目标。
+        if (context.targetPackage != "com.tencent.mm" && !Rect.intersects(a.bounds, b.bounds)) return false
+        if (keptInnerActionPair(a.node, b.node) || keptNativeInsideCard(a, b) || keptNativeInsideCard(b, a)) {
+            return false
+        }
         val card = when {
             a.role == TargetRole.CARD -> a
             b.role == TargetRole.CARD -> b
@@ -972,6 +1150,11 @@ internal class TargetFusionEngine {
         }
         return false
     }
+
+    private fun keptNativeInsideCard(card: CandidateTarget, native: CandidateTarget): Boolean =
+        card.role == TargetRole.CARD && TargetSource.ACCESSIBILITY in native.sourceSet &&
+            FusionMergeRelation.KEEP_INNER_ACTION in native.mergeRelations &&
+            containsMost(card.bounds, native.bounds, 0.78f)
 
     private fun keptInnerActionPair(first: NavNode, second: NavNode): Boolean {
         val pairs = listOf(first to second, second to first)

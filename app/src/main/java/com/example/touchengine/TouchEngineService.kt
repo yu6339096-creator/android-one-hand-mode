@@ -52,6 +52,10 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         val liveBallOpacity = mutableFloatStateOf(0.80f)
         val liveEnabled     = mutableStateOf(true)
         val liveShowRecognitionBoxes = mutableStateOf(true)
+        internal val liveLanguage = mutableStateOf(AppLanguage.CHINESE)
+
+        /** 本应用的设置页面是否在前台；与服务在同一进程，由 MainActivity 更新。 */
+        @Volatile internal var ownUiVisible = false
         val liveObjectEvidenceEnabled = mutableStateOf(false)
         internal val liveFocusBoxColor = mutableStateOf(FocusBoxColor.AUTO)
         internal val liveFocusBoxStrokeDp = mutableFloatStateOf(FocusBoxStroke.DEFAULT_DP)
@@ -71,10 +75,18 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     private val serviceScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     @Volatile private var engineEnabled = false
+    /** 用户在设置页的开关；锁屏只暂停运行，不改变它。 */
+    private var userEnabled = true
+    private var screenLocked = false
+    private var screenLockMonitor: ScreenLockMonitor? = null
     private var engineGeneration = 0
     private var servicePreferences: SharedPreferences? = null
     private val servicePreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
-        if (key == "service_running") applyEngineEnabled(prefs.getBoolean(key, true))
+        if (key == "service_running") {
+            userEnabled = prefs.getBoolean(key, true)
+            applyEngineEnabled(userEnabled && !screenLocked)
+        }
+        if (key == "app_language") liveLanguage.value = savedLanguage(prefs)
         if (key == "show_recognition_boxes") liveShowRecognitionBoxes.value = prefs.getBoolean(key, true)
         if (key == FocusBoxColor.PREF_KEY) {
             liveFocusBoxColor.value = FocusBoxColor.fromPreference(prefs.getString(key, null))
@@ -84,6 +96,12 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
                 FocusBoxStroke.sanitize(prefs.getFloat(key, FocusBoxStroke.DEFAULT_DP))
         }
     }
+
+    private fun savedLanguage(prefs: SharedPreferences): AppLanguage = AppLanguage.savedOrSystemDefault(
+        savedCode = prefs.getString("app_language", null),
+        locale = resources.configuration.locales.takeUnless { it.isEmpty }?.get(0)
+            ?: java.util.Locale.getDefault()
+    )
 
     private fun applyEngineEnabled(enabled: Boolean) {
         liveEnabled.value = enabled
@@ -185,6 +203,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     // 动态稳定探测参数
     private val DEBOUNCE_STATE_MS   = 30L   // 状态切页首帧抢跑延迟：30ms
     private val DEBOUNCE_DETECT_MS  = 80L   // 空间变化侦测防抖延迟：80ms
+    private val POST_SELECTION_REFRESH_MS = 300L // 松手后等用户停下来再重建导航图
     private val COMPLEX_SCROLL_REFRESH_MS = 420L
     private val COMPLEX_WINDOW_REFRESH_MS = 200L
     private val MAX_SETTLE_WINDOW_MS = 450L // 稳定判定的最大时间上限，防止微小变化导致无法稳定
@@ -241,6 +260,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         liveBallOpacity.floatValue = prefs.getFloat("ball_opacity", 0.80f)
         liveEnabled.value          = prefs.getBoolean("service_running", true)
         liveShowRecognitionBoxes.value = prefs.getBoolean("show_recognition_boxes", true)
+        liveLanguage.value = savedLanguage(prefs)
         liveFocusBoxColor.value = FocusBoxColor.fromPreference(prefs.getString(FocusBoxColor.PREF_KEY, null))
         liveFocusBoxStrokeDp.floatValue =
             FocusBoxStroke.sanitize(prefs.getFloat(FocusBoxStroke.PREF_KEY, FocusBoxStroke.DEFAULT_DP))
@@ -253,7 +273,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         accessibilityScrollResolver = AccessibilityScrollResolver(
             windowsProvider = ::accessibilityWindowsSnapshot,
             primaryRootProvider = ::obtainPrimaryContentRoot,
-            servicePackageProvider = { packageName },
+            ownWindowPolicy = ownWindowPolicy,
             homePackageProvider = { homePackageName },
             screenWidth = screenWidth,
             screenHeight = screenHeight
@@ -385,7 +405,15 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         initFloatingUI()
         servicePreferences = prefs
         prefs.registerOnSharedPreferenceChangeListener(servicePreferenceListener)
-        applyEngineEnabled(prefs.getBoolean("service_running", true))
+        userEnabled = prefs.getBoolean("service_running", true)
+        val lockMonitor = ScreenLockMonitor(this) { locked ->
+            screenLocked = locked
+            if (userEnabled) applyEngineEnabled(!locked)
+        }
+        screenLockMonitor?.stop()
+        screenLockMonitor = lockMonitor
+        screenLocked = lockMonitor.start()
+        applyEngineEnabled(userEnabled && !screenLocked)
     }
 
     override fun onInterrupt() {}
@@ -393,6 +421,8 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     override fun onDestroy() {
         engineEnabled = false
         engineGeneration++
+        screenLockMonitor?.stop()
+        screenLockMonitor = null
         servicePreferences?.unregisterOnSharedPreferenceChangeListener(servicePreferenceListener)
         servicePreferences = null
         meshHandler.removeCallbacksAndMessages(null)
@@ -532,14 +562,15 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         for (window in sortedWindows) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName) {
+            if (ownWindowPolicy.excludesAppWindow(root.packageName?.toString())) {
                 root.recycle()
                 continue
             }
             return root
         }
+        // 这里拿到的自身窗口可能是正在被触摸的摇杆，一律不用。
         val root = rootInActiveWindow ?: return null
-        return if (root.packageName?.toString() == packageName) {
+        return if (ownWindowPolicy.isOwn(root.packageName?.toString())) {
             root.recycle()
             null
         } else {
@@ -702,8 +733,10 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
 
     private fun isIgnoredWindowEvent(event: AccessibilityEvent): Boolean {
         val eventPackage = event.packageName?.toString()
-        if (eventPackage == packageName) return true
+        // 其他应用在前台时，自身事件在这里直接返回，不查询窗口。
+        if (ownWindowPolicy.excludesAppWindow(eventPackage)) return true
         val eventWindow = windows?.firstOrNull { it.id == event.windowId }
+        if (ownWindowPolicy.excludesEvent(eventPackage) { eventWindow?.type }) return true
         if (eventWindow?.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
             eventWindow?.type == AccessibilityWindowInfo.TYPE_SYSTEM ||
             eventWindow?.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
@@ -724,7 +757,10 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         return eventPackage != null && contentPackage != null && eventPackage != contentPackage
     }
 
-    override val servicePackageName: String get() = packageName?.toString() ?: ""
+    override val ownWindowPolicy = OwnWindowPolicy(
+        ownPackage = { packageName },
+        uiVisible = { ownUiVisible }
+    )
     override fun accessibilityWindowsSnapshot(): List<android.view.accessibility.AccessibilityWindowInfo>? =
         super.getWindows()
     override fun lastTaobaoDiagnostic(): String? = lastTaobaoParseDiagnostic
@@ -871,7 +907,8 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         isWindowSettled = false
         stateChangedTimeMs = System.currentTimeMillis()
         meshHandler.removeCallbacks(meshRunnable)
-        meshHandler.postDelayed(meshRunnable, DEBOUNCE_DETECT_MS)
+        // 连续拨动时，下一次按下会取消这次重建并重新登记，避免解析界面与手势抢主线程。
+        meshHandler.postDelayed(meshRunnable, POST_SELECTION_REFRESH_MS)
     }
 
     internal fun beginNavMeshGesture(
@@ -906,7 +943,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     ) {
         val eventWindow = windows?.firstOrNull { it.id == event.windowId }
         val expectedPackage = event.packageName?.toString()?.takeIf {
-            it != packageName &&
+            !ownWindowPolicy.excludesEvent(it) { eventWindow?.type } &&
                 eventWindow?.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD &&
                 eventWindow?.type != AccessibilityWindowInfo.TYPE_SYSTEM &&
                 eventWindow?.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
@@ -1084,6 +1121,19 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
             event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED
         ) return
+
+        // 摇杆选择期间的快速路径：内容/滚动/文字事件只需要登记「松手后刷新」。
+        // 必须放在 isIgnoredWindowEvent 之前，那里会跨进程查询 windows/root，
+        // 动态页面每秒几十个事件时会堵住主线程，表现为切换目标卡顿。
+        if (isJoystickSelecting && scrollState != ScrollState.PLAN_B &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED && isSameSelectionTarget(event)) {
+                deferRefreshUntilSelectionEnds()
+            }
+            return
+        }
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -1583,6 +1633,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
                 "raw=${stats.rawNodeCount} candidates=${stats.candidateCount} final=${stats.finalCount} " +
                     "merged=${stats.mergedCandidateCount} a11y=${stats.accessibilityCount} vision=${stats.visionCount} " +
                     "contained=${stats.containedLabelMergeCount} iconLabel=${stats.iconLabelPairCount} " +
+                    "valueLabel=${stats.valueLabelPairCount} " +
                     "keptAction=${stats.keptInnerActionCount} overlap=${stats.overlapDuplicateCount} " +
                     "srcYolo=${stats.yoloInputCount} srcOcr=${stats.ocrInputCount} srcFusion=${stats.fusionInputCount} " +
                     "listIn=${stats.listItemInputCount} listFinal=${stats.listItemFinalCount} page=${stats.pageKey}"
@@ -1837,7 +1888,8 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     }
 
     private fun shouldPauseVisualCaptureForPackage(targetPackage: String?): Boolean {
-        return FULL_SCREEN_VISUAL_TEST_MODE && targetPackage == packageName
+        // 自己的页面有完整的无障碍信息，不需要截图识别。
+        return ownWindowPolicy.isOwn(targetPackage)
     }
 
     private fun visualRecognitionBands(
@@ -2298,9 +2350,9 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         }
 
         val baseNodes = baseSnapshot.nodes.filterNot { it.origin == NavNodeOrigin.VISION }
-        // 快速路径只把可靠的单源目标补进白纸与导航图；完整融合只在 FUSED 阶段发生。
+        // 首次识别的快速路径直接补入可靠单源目标；已有视觉目标后每个阶段都先融合再发布。
         val mergedInput = mergeNavigationNodes(baseNodes, canvasUpdate.nodes)
-        val fused = if (effectivePending.stage == VisualUpdateStage.FUSED) {
+        val fused = if (VisualNavigationProjection.needsFusion(effectivePending.stage, baseSnapshot.nodes)) {
             buildFinalTargetNavNodes(mergedInput, effectivePending.targetPackage)
         } else {
             mergedInput
@@ -2429,6 +2481,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
                     focusBoxColor         = liveFocusBoxColor.value,
                     focusBoxStrokeDp      = liveFocusBoxStrokeDp.floatValue,
                     confirmDeadlineMs     = confirmDeadlineState.value,
+                    strings               = UiStrings.forLanguage(liveLanguage.value),
                 )
             }
         }

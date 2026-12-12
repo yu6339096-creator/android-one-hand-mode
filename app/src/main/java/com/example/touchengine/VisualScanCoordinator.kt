@@ -639,7 +639,9 @@ internal class VisualScanCoordinator(
         }
 
         selectionResumeAttempts = 0
-        selectionResumeDelayMs = minOf(selectionResumeDelayMs, delayMs.coerceAtLeast(0L))
+        // 松手后固定等待一段安静时间。选择期间登记的更短延迟不能提前启动截图/YOLO/OCR，
+        // 否则连续拨动时识别会和下一次手势抢 CPU。
+        selectionResumeDelayMs = delayMs.coerceAtLeast(0L)
         handler.removeCallbacks(selectionResumeRunnable)
         handler.postDelayed(selectionResumeRunnable, selectionResumeDelayMs)
         Log.d(
@@ -754,10 +756,13 @@ internal class VisualScanCoordinator(
      * Green boxes are a projection of a committed StableMesh or frozen ActiveMesh.
      * Pending recognition candidates must never call this method.
      */
+    private var shownMeshNodes: List<NavNode>? = null
+    private var shownMeshCandidates: List<VisualOcrCandidate> = emptyList()
+
+    /** 已提交的节点列表不会再修改；每次按下/松手都会用同一份列表调用，直接复用上次结果。 */
     fun showCommittedMesh(nodes: List<NavNode>, meshName: String) {
-        val reachable = NavMeshBuilder.reachableNodes(nodes)
-        visualOcrState.value = visualOcrState.value.copy(
-            candidates = reachable.map { node ->
+        if (nodes !== shownMeshNodes) {
+            shownMeshCandidates = NavMeshBuilder.reachableNodes(nodes).map { node ->
                 val evidence = node.visualEvidence
                 VisualOcrCandidate(
                     bounds = Rect(node.bounds),
@@ -777,8 +782,12 @@ internal class VisualScanCoordinator(
                     directEligible = evidence?.directEligible == true,
                     clickMethod = node.clickMethod
                 )
-            },
-            status = "$meshName nodes=${nodes.size} reachable=${reachable.size}"
+            }
+            shownMeshNodes = nodes
+        }
+        visualOcrState.value = visualOcrState.value.copy(
+            candidates = shownMeshCandidates,
+            status = "$meshName nodes=${nodes.size} reachable=${shownMeshCandidates.size}"
         )
     }
 
@@ -1790,7 +1799,7 @@ internal class VisualScanCoordinator(
 
     private companion object {
         const val WECHAT_LIST_ROW_HOLD_MS = 4_000L
-        const val SELECTION_RESUME_INITIAL_DELAY_MS = 140L
+        const val SELECTION_RESUME_INITIAL_DELAY_MS = 320L
         const val MAX_SELECTION_RESUME_ATTEMPTS = 12
         const val MAX_SCAN_RETRY_ATTEMPTS = 10
         val SCAN_RETRY_DELAYS_MS = longArrayOf(

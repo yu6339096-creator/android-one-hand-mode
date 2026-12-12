@@ -546,6 +546,7 @@ internal class PersistentVisualCanvas {
                 label.visualEvidence?.directEligible == true &&
                 labelText.any(Char::isLetter)
             val parentIsStructural = parentRole in DIRECT_CONTAINER_ROLES &&
+                parent.visualEvidence?.yoloClass !in GROUP_YOLO_CLASSES &&
                 parent.sourceSet.any { it == TargetSource.YOLO || it == TargetSource.ACCESSIBILITY }
             val overlap = intersectionArea(parent.bounds, label.bounds) /
                 label.bounds.areaLong().toFloat().coerceAtLeast(1f)
