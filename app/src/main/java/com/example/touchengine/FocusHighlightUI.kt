@@ -2,6 +2,7 @@ package com.example.touchengine
 
 import android.content.res.Resources
 import android.graphics.Rect
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
@@ -37,12 +38,15 @@ internal fun FocusHighlightUI(
     objectEvidence: ObjectEvidenceDisplay,
     objectEvidenceEnabled: Boolean,
     scrollConfig: ScrollConfig,
+    focusBoxColor: FocusBoxColor = FocusBoxColor.AUTO,
+    focusBoxStrokeDp: Float = FocusBoxStroke.DEFAULT_DP,
+    confirmDeadlineMs: Long? = null,
 ) {
     val density = LocalDensity.current
-    val accentColor = if (targetNode?.origin == NavNodeOrigin.VISION) {
-        Color(0xFF25A6FF)
+    val accentColor = focusBoxColor.argb?.let { Color(it) } ?: if (targetNode?.origin == NavNodeOrigin.VISION) {
+        Color(FocusBoxColor.AUTO_VISION_ARGB)
     } else {
-        Color(0xFF00FFCC)
+        Color(FocusBoxColor.AUTO_ACCESSIBILITY_ARGB)
     }
 
     // [FIX UI-1] 状态栏高度补偿
@@ -251,6 +255,20 @@ internal fun FocusHighlightUI(
         val targetWidth  = with(density) { node.bounds.width().toDp() } + outset * 2
         val targetHeight = with(density) { node.bounds.height().toDp() } + outset * 2
         val shape        = RoundedCornerShape(8.dp)
+        val strokeDp     = FocusBoxStroke.sanitize(focusBoxStrokeDp)
+
+        // 确认倒计时：1 = 刚选中，0 = 即将消失。按截止时间计算，重新选中或重按时自动重置。
+        val countdown = remember { Animatable(0f) }
+        LaunchedEffect(confirmDeadlineMs) {
+            val deadline = confirmDeadlineMs
+            if (deadline == null) {
+                countdown.snapTo(0f)
+                return@LaunchedEffect
+            }
+            val remainingMs = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            countdown.snapTo((remainingMs.toFloat() / CONFIRM_TIMEOUT_MS).coerceIn(0f, 1f))
+            countdown.animateTo(0f, tween(remainingMs.toInt(), easing = LinearEasing))
+        }
 
         // 只让四角的短线沿边框移动来吸引视线；边框和底色保持常亮，不再整体呼吸闪烁。
         val infiniteTransition = rememberInfiniteTransition(label = "lockOn")
@@ -270,15 +288,38 @@ internal fun FocusHighlightUI(
                     .absoluteOffset(x = targetLeft, y = targetTop)
                     .size(width = targetWidth, height = targetHeight)
                     .background(accentColor.copy(alpha = 0.16f), shape)
-                    // 深色外描边：在白色背景上也能看清亮色边框。
-                    .border(5.dp, Color.Black.copy(alpha = 0.45f), shape)
-                    .padding(1.5.dp)
-                    .border(3.dp, accentColor, shape)
+                    // 深色外描边：在白色背景上也能看清亮色边框（比彩色边框宽 2dp，内外各露出 1dp）。
+                    .border((strokeDp + 2f).dp, Color.Black.copy(alpha = 0.45f), shape)
+                    .padding(1.dp)
+                    .border(strokeDp.dp, accentColor, shape)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w      = size.width
                     val h      = size.height
-                    val stroke = 4.5f * density.density
+                    val stroke = strokeDp * 1.5f * density.density
+
+                    // ── 倒计时线：画在框外、底边下方，不遮挡目标内容 ──
+                    val progress = countdown.value
+                    if (progress > 0f) {
+                        val barY      = h + (1f + 6f) * density.density
+                        val barTrack  = 5f * density.density
+                        val barStroke = 3f * density.density
+                        drawLine(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            start = Offset(0f, barY),
+                            end = Offset(w, barY),
+                            strokeWidth = barTrack,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                        drawLine(
+                            color = accentColor,
+                            start = Offset(0f, barY),
+                            end = Offset(w * progress, barY),
+                            strokeWidth = barStroke,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                    }
+
                     val armX   = w * 0.20f
                     val armY   = h * 0.20f
                     val perimeter = 2f * (w + h)

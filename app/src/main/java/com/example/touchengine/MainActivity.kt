@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -192,6 +193,14 @@ fun MainAppScreen() {
     var ballOpacity by remember { mutableFloatStateOf(sharedPrefs.getFloat("ball_opacity", 0.80f)) }
 
     var accentColor by remember { mutableStateOf(Color(0xFF2E6BFF)) }
+    var focusBoxColor by remember {
+        mutableStateOf(FocusBoxColor.fromPreference(sharedPrefs.getString(FocusBoxColor.PREF_KEY, null)))
+    }
+    var focusBoxStrokeDp by remember {
+        mutableFloatStateOf(
+            FocusBoxStroke.sanitize(sharedPrefs.getFloat(FocusBoxStroke.PREF_KEY, FocusBoxStroke.DEFAULT_DP))
+        )
+    }
 
     val colorOptions = listOf(
         Color(0xFF2E6BFF),
@@ -285,7 +294,20 @@ fun MainAppScreen() {
                         sharedPrefs.edit().putFloat("ball_opacity", it).apply()
                         TouchEngineService.liveBallOpacity.floatValue = it
                     },
-                    onColorChange = { accentColor = it }
+                    onColorChange = { accentColor = it },
+                    focusBoxColor = focusBoxColor,
+                    onFocusBoxColorChange = {
+                        focusBoxColor = it
+                        sharedPrefs.edit().putString(FocusBoxColor.PREF_KEY, it.key).apply()
+                        TouchEngineService.liveFocusBoxColor.value = it
+                    },
+                    focusBoxStrokeDp = focusBoxStrokeDp,
+                    onFocusBoxStrokeChange = {
+                        val value = FocusBoxStroke.sanitize(it)
+                        focusBoxStrokeDp = value
+                        sharedPrefs.edit().putFloat(FocusBoxStroke.PREF_KEY, value).apply()
+                        TouchEngineService.liveFocusBoxStrokeDp.floatValue = value
+                    }
                 )
 
                 // 🚀 将自动开火状态传递给高级设置页面
@@ -411,7 +433,20 @@ fun ModeScreen(isEnabled: Boolean, selectedAlgorithm: Int, accentColor: Color, o
 
 // ================= 页面 3：外观 =================
 @Composable
-fun AppearanceScreen(isEnabled: Boolean, ballSize: Float, ballOpacity: Float, accentColor: Color, colorOptions: List<Color>, onSizeChange: (Float) -> Unit, onOpacityChange: (Float) -> Unit, onColorChange: (Color) -> Unit) {
+internal fun AppearanceScreen(
+    isEnabled: Boolean,
+    ballSize: Float,
+    ballOpacity: Float,
+    accentColor: Color,
+    colorOptions: List<Color>,
+    onSizeChange: (Float) -> Unit,
+    onOpacityChange: (Float) -> Unit,
+    onColorChange: (Color) -> Unit,
+    focusBoxColor: FocusBoxColor = FocusBoxColor.AUTO,
+    onFocusBoxColorChange: (FocusBoxColor) -> Unit = {},
+    focusBoxStrokeDp: Float = FocusBoxStroke.DEFAULT_DP,
+    onFocusBoxStrokeChange: (Float) -> Unit = {}
+) {
     val strings = LocalUiStrings.current
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).alpha(if (isEnabled) 1f else 0.5f)) {
         Text(text = strings.appearanceTitle, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
@@ -435,6 +470,111 @@ fun AppearanceScreen(isEnabled: Boolean, ballSize: Float, ballOpacity: Float, ac
                     }
                 }
             }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        FocusBoxSettingsCard(
+            isEnabled = isEnabled,
+            accentColor = accentColor,
+            focusBoxColor = focusBoxColor,
+            onFocusBoxColorChange = onFocusBoxColorChange,
+            focusBoxStrokeDp = focusBoxStrokeDp,
+            onFocusBoxStrokeChange = onFocusBoxStrokeChange
+        )
+    }
+}
+
+@Composable
+private fun FocusBoxSettingsCard(
+    isEnabled: Boolean,
+    accentColor: Color,
+    focusBoxColor: FocusBoxColor,
+    onFocusBoxColorChange: (FocusBoxColor) -> Unit,
+    focusBoxStrokeDp: Float,
+    onFocusBoxStrokeChange: (Float) -> Unit
+) {
+    val strings = LocalUiStrings.current
+    val previewColor = Color(focusBoxColor.argb ?: FocusBoxColor.AUTO_ACCESSIBILITY_ARGB)
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(strings.focusBoxTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(strings.focusBoxDescription, fontSize = 13.sp, color = Color.Gray)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 预览：白底和深底各一个，确认两种背景下都看得清。
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(Color.White, Color(0xFF1C1C1E)).forEach { background ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(72.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(background)
+                            .border(1.dp, Color(0xFFE5E5EA), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 88.dp, height = 32.dp)
+                                    .background(previewColor.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                    .border((focusBoxStrokeDp + 2f).dp, Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .padding(1.dp)
+                                    .border(focusBoxStrokeDp.dp, previewColor, RoundedCornerShape(8.dp))
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.6f)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(previewColor)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(strings.focusBoxColor, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FocusBoxColor.entries.forEach { option ->
+                    ColorButton(
+                        Color(option.argb ?: FocusBoxColor.AUTO_ACCESSIBILITY_ARGB),
+                        isSelected = option == focusBoxColor
+                    ) { if (isEnabled) onFocusBoxColorChange(option) }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(strings.focusBoxThickness, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "${focusBoxStrokeDp.roundToInt()} dp",
+                    fontSize = 15.sp,
+                    color = if (isEnabled) accentColor else Color.Gray,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Slider(
+                value = focusBoxStrokeDp,
+                onValueChange = { onFocusBoxStrokeChange(it.roundToInt().toFloat()) },
+                valueRange = FocusBoxStroke.MIN_DP..FocusBoxStroke.MAX_DP,
+                steps = (FocusBoxStroke.MAX_DP - FocusBoxStroke.MIN_DP).toInt() - 1,
+                enabled = isEnabled,
+                colors = SliderDefaults.colors(thumbColor = accentColor, activeTrackColor = accentColor)
+            )
         }
     }
 }

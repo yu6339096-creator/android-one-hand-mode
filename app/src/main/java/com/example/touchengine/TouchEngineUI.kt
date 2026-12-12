@@ -1,6 +1,7 @@
 package com.example.touchengine
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -105,6 +106,27 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
         var tapCount         by remember { mutableStateOf(0) }
         var tapTimeoutJob    by remember { mutableStateOf<Job?>(null) }
 
+        // 不在等待确认时（点击完成、超时、服务关闭等任何路径）都清掉倒计时。
+        LaunchedEffect(isConfirmPending) {
+            if (!isConfirmPending) confirmDeadlineState.value = null
+        }
+
+        fun cancelConfirmTimer() {
+            confirmTimerJob?.cancel()
+            confirmDeadlineState.value = null
+        }
+
+        fun startConfirmTimer() {
+            confirmTimerJob?.cancel()
+            confirmDeadlineState.value = SystemClock.uptimeMillis() + CONFIRM_TIMEOUT_MS
+            confirmTimerJob = scope.launch {
+                delay(CONFIRM_TIMEOUT_MS)
+                isConfirmPending = false
+                currentFocusState.value = null
+                confirmDeadlineState.value = null
+            }
+        }
+
         LaunchedEffect(TouchEngineService.liveEnabled.value) {
             if (!TouchEngineService.liveEnabled.value) {
                 tapTimeoutJob?.cancel()
@@ -205,7 +227,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
             if (confirmationTarget != null) {
                 // Confirmation is a single action; do not wait for the Back/Home double-tap timer.
                 tapTimeoutJob?.cancel()
-                confirmTimerJob?.cancel()
+                cancelConfirmTimer()
                 tapCount = 0
                 clickInFlight = true
                 performClickOnTarget(confirmationTarget) { completed ->
@@ -218,11 +240,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                         // 点击失败时保持确认状态。按下时焦点可能被换成新网格里同位置的节点，
                         // stableId 不一定相同；如果这里取消确认，下一次单击会变成「返回」。
                         isConfirmPending = true
-                        confirmTimerJob = scope.launch {
-                            delay(CONFIRM_TIMEOUT_MS)
-                            isConfirmPending = false
-                            currentFocusState.value = null
-                        }
+                        startConfirmTimer()
                     } else {
                         isConfirmPending = false
                     }
@@ -281,7 +299,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!TouchEngineService.liveEnabled.value || clickInFlight) return@awaitEachGesture
                         val confirmationTarget = if (isConfirmPending) currentFocusState.value else null
-                        if (confirmationTarget != null) confirmTimerJob?.cancel()
+                        if (confirmationTarget != null) cancelConfirmTimer()
                         isPressed = true
                         refreshScrollConfig()
                         navEngine.beginGesture(scrollConfig.focusResponseMode)
@@ -568,12 +586,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                 // 进入确认状态（仅在非滚动状态下）
                                 if (currentFocusState.value != null && scrollState == ScrollState.IDLE) {
                                     isConfirmPending = true
-                                    confirmTimerJob?.cancel()
-                                    confirmTimerJob = scope.launch {
-                                        delay(CONFIRM_TIMEOUT_MS)
-                                        isConfirmPending = false
-                                        currentFocusState.value = null
-                                    }
+                                    startConfirmTimer()
                                 }
                             }
                             refreshAfterSelectionIfNeeded()

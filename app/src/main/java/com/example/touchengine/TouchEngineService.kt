@@ -53,6 +53,8 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         val liveEnabled     = mutableStateOf(true)
         val liveShowRecognitionBoxes = mutableStateOf(true)
         val liveObjectEvidenceEnabled = mutableStateOf(false)
+        internal val liveFocusBoxColor = mutableStateOf(FocusBoxColor.AUTO)
+        internal val liveFocusBoxStrokeDp = mutableFloatStateOf(FocusBoxStroke.DEFAULT_DP)
         val liveYoloInputSize = mutableStateOf(YoloInputSize.SIZE_640)
         private const val FULL_SCREEN_VISUAL_TEST_MODE = true
     }
@@ -74,6 +76,13 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
     private val servicePreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == "service_running") applyEngineEnabled(prefs.getBoolean(key, true))
         if (key == "show_recognition_boxes") liveShowRecognitionBoxes.value = prefs.getBoolean(key, true)
+        if (key == FocusBoxColor.PREF_KEY) {
+            liveFocusBoxColor.value = FocusBoxColor.fromPreference(prefs.getString(key, null))
+        }
+        if (key == FocusBoxStroke.PREF_KEY) {
+            liveFocusBoxStrokeDp.floatValue =
+                FocusBoxStroke.sanitize(prefs.getFloat(key, FocusBoxStroke.DEFAULT_DP))
+        }
     }
 
     private fun applyEngineEnabled(enabled: Boolean) {
@@ -91,6 +100,7 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         selectionPackage = null
         pendingRefreshAfterSelection = false
         currentFocusState.value = null
+        confirmDeadlineState.value = null
         navEngine.reset()
         resetCapabilityProbes(clearVisibleHoles = false)
         isWindowSettled = false
@@ -111,6 +121,8 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
 
     // ── State ─────────────────────────────────────────────
     internal val currentFocusState = mutableStateOf<NavNode?>(null)
+    /** 确认点击的截止时间（SystemClock.uptimeMillis）；null 表示没有在等待确认。焦点框据此画倒计时线。 */
+    internal val confirmDeadlineState = mutableStateOf<Long?>(null)
     override val screenWidth  = Resources.getSystem().displayMetrics.widthPixels
     override val screenHeight = Resources.getSystem().displayMetrics.heightPixels
     private val homePackageName: String? by lazy {
@@ -229,6 +241,9 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         liveBallOpacity.floatValue = prefs.getFloat("ball_opacity", 0.80f)
         liveEnabled.value          = prefs.getBoolean("service_running", true)
         liveShowRecognitionBoxes.value = prefs.getBoolean("show_recognition_boxes", true)
+        liveFocusBoxColor.value = FocusBoxColor.fromPreference(prefs.getString(FocusBoxColor.PREF_KEY, null))
+        liveFocusBoxStrokeDp.floatValue =
+            FocusBoxStroke.sanitize(prefs.getFloat(FocusBoxStroke.PREF_KEY, FocusBoxStroke.DEFAULT_DP))
         liveYoloInputSize.value    = YoloInputSize.fromPreference(prefs.getString("yolo_input_size", null))
         navMeshCoordinator = NavMeshCoordinator(
             scope = serviceScope,
@@ -2411,6 +2426,9 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
                     objectEvidence        = visualScanCoordinator.objectEvidenceState.value,
                     objectEvidenceEnabled = liveObjectEvidenceEnabled.value,
                     scrollConfig          = scrollConfig,
+                    focusBoxColor         = liveFocusBoxColor.value,
+                    focusBoxStrokeDp      = liveFocusBoxStrokeDp.floatValue,
+                    confirmDeadlineMs     = confirmDeadlineState.value,
                 )
             }
         }
