@@ -120,7 +120,9 @@ internal fun FocusHighlightUI(
         }
     }
 
-    if (visualHoles.isNotEmpty()) {
+    // 「识别框」开关统一控制所有识别相关的框：绿色候选框、调试框（YOLO / OCR / 融合 / 过滤）、
+    // visual-hole 区域框和状态文字。关闭后只保留当前选中目标的焦点框。
+    if (showRecognitionBoxes && visualHoles.isNotEmpty()) {
         Box(modifier = Modifier.fillMaxSize()) {
             visualHoles.forEach { hole ->
                 val left   = with(density) { hole.left.toDp() }
@@ -141,7 +143,9 @@ internal fun FocusHighlightUI(
         }
     }
 
-    if (visualOcr.candidates.isNotEmpty() || visualOcr.diagnostics.isNotEmpty() || visualOcr.status != null) {
+    if (showRecognitionBoxes &&
+        (visualOcr.candidates.isNotEmpty() || visualOcr.diagnostics.isNotEmpty() || visualOcr.status != null)
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             visualOcr.diagnostics.forEach { diagnostic ->
                 val left   = with(density) { diagnostic.bounds.left.toDp() }
@@ -163,7 +167,7 @@ internal fun FocusHighlightUI(
                         .border(1.dp, color.copy(alpha = 0.58f), RoundedCornerShape(3.dp))
                 )
             }
-            if (showRecognitionBoxes) visualOcr.candidates.forEach { candidate ->
+            visualOcr.candidates.forEach { candidate ->
                 val left   = with(density) { candidate.bounds.left.toDp() }
                 val top    = with(density) { (candidate.bounds.top - statusBarHeightPx).toDp() }
                 val width  = with(density) { candidate.bounds.width().toDp() }
@@ -196,7 +200,9 @@ internal fun FocusHighlightUI(
         }
     }
 
-    if (objectEvidenceEnabled && (objectEvidence.boxes.isNotEmpty() || objectEvidence.status != null)) {
+    if (showRecognitionBoxes && objectEvidenceEnabled &&
+        (objectEvidence.boxes.isNotEmpty() || objectEvidence.status != null)
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             objectEvidence.boxes.forEach { evidence ->
                 val left   = with(density) { evidence.bounds.left.toDp() }

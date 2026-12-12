@@ -106,8 +106,8 @@ data class UiStrings(
         }
 
         private val chinese = UiStrings(
-            recognitionBoxesTitle = "显示识别绿框",
-            recognitionBoxesDescription = "显示当前可选择目标的范围。关闭只隐藏绿框，识别、导航和当前焦点照常工作。",
+            recognitionBoxesTitle = "显示识别框",
+            recognitionBoxesDescription = "显示当前可选择目标的范围和识别调试框。关闭后隐藏所有识别框，只保留当前选中目标的高亮；识别和导航照常工作。",
             accessibilityGuide = AccessibilityGuideStrings(
                 title = "无障碍开启教程",
                 introduction = "TouchEngine 需要无障碍权限来读取屏幕上的可操作目标，并代你执行点击和滑动。请了解用途后再授权。",
@@ -179,8 +179,8 @@ data class UiStrings(
         )
 
         private val japanese = UiStrings(
-            recognitionBoxesTitle = "認識した対象の緑枠を表示",
-            recognitionBoxesDescription = "現在選択できる対象の範囲を表示します。オフにしても認識・移動・選択中の対象のハイライトは動作します。",
+            recognitionBoxesTitle = "認識枠を表示",
+            recognitionBoxesDescription = "現在選択できる対象の範囲と認識のデバッグ枠を表示します。オフにするとすべての認識枠が消え、選択中の対象のハイライトだけが残ります。認識と移動は通常どおり動作します。",
             accessibilityGuide = AccessibilityGuideStrings(
                 title = "ユーザー補助の設定ガイド",
                 introduction = "TouchEngine はユーザー補助の権限を使い、画面上の操作対象を読み取り、タップやスワイプを実行します。用途を確認してから許可してください。",
@@ -252,8 +252,8 @@ data class UiStrings(
         )
 
         private val english = UiStrings(
-            recognitionBoxesTitle = "Show green target boxes",
-            recognitionBoxesDescription = "Show the bounds of currently selectable targets. Turning this off only hides the green boxes; recognition, navigation and the selected-target highlight keep working.",
+            recognitionBoxesTitle = "Show recognition boxes",
+            recognitionBoxesDescription = "Show the bounds of currently selectable targets and the recognition debug boxes. Turning this off hides every recognition box and keeps only the selected-target highlight; recognition and navigation keep working.",
             accessibilityGuide = AccessibilityGuideStrings(
                 title = "Accessibility setup guide",
                 introduction = "TouchEngine uses accessibility access to read actionable items on screen and perform taps and swipes for you. Review this purpose before granting access.",
