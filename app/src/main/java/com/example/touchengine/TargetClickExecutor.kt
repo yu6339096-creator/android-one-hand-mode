@@ -3,6 +3,7 @@ package com.example.touchengine
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 
 internal enum class TargetClickPath {
@@ -22,7 +23,9 @@ internal data class TargetClickResult(
     val path: TargetClickPath,
     val x: Float?,
     val y: Float?,
-    val outcome: TargetClickOutcome = TargetClickOutcome.NATIVE_ACCEPTED
+    val outcome: TargetClickOutcome = TargetClickOutcome.NATIVE_ACCEPTED,
+    val attempts: Int = 1,
+    val elapsedMs: Long = 0L
 )
 
 internal class TargetClickExecutor(
@@ -102,10 +105,11 @@ internal class TargetClickExecutor(
                 GestureDescription.StrokeDescription(
                     Path().apply { moveTo(x, y) },
                     0L,
-                    50L
+                    GESTURE_TAP_DURATION_MS
                 )
             )
             .build()
+        val startedAtMs = SystemClock.uptimeMillis()
         val path = forcedPath ?: when (method) {
             ClickMethod.GESTURE_SAFE_LEFT -> TargetClickPath.GESTURE_SAFE_LEFT
             else -> TargetClickPath.GESTURE_CENTER
@@ -119,14 +123,38 @@ internal class TargetClickExecutor(
             outcome = TargetClickOutcome.DISPATCHED
         )
         var delivered = false
+        var attempts = 1
         fun finish(outcome: TargetClickOutcome) {
             if (delivered) return
             delivered = true
-            onResult(pending.copy(clicked = outcome == TargetClickOutcome.COMPLETED, outcome = outcome))
+            onResult(
+                pending.copy(
+                    clicked = outcome == TargetClickOutcome.COMPLETED,
+                    outcome = outcome,
+                    attempts = attempts,
+                    elapsedMs = SystemClock.uptimeMillis() - startedAtMs
+                )
+            )
         }
-        val accepted = host.dispatchGesture(gesture, ::finish)
+        // 手势被系统取消（例如和悬浮窗的触摸事件冲突）时重试一次，不要求用户再按一次。
+        // 超时不重试：超时时手势可能已经生效，重试会造成重复点击。
+        fun onGestureResult(outcome: TargetClickOutcome) {
+            if (outcome == TargetClickOutcome.CANCELLED && attempts < MAX_GESTURE_ATTEMPTS && !delivered) {
+                attempts++
+                if (host.dispatchGesture(gesture, ::onGestureResult)) return
+                finish(TargetClickOutcome.REJECTED)
+                return
+            }
+            finish(outcome)
+        }
+        val accepted = host.dispatchGesture(gesture, ::onGestureResult)
         if (!accepted) finish(TargetClickOutcome.REJECTED)
         return if (accepted) pending else pending.copy(outcome = TargetClickOutcome.REJECTED)
+    }
+
+    private companion object {
+        const val GESTURE_TAP_DURATION_MS = 50L
+        const val MAX_GESTURE_ATTEMPTS = 2
     }
 
     private fun clickPointForTarget(target: NavNode, method: ClickMethod): Pair<Float, Float> {

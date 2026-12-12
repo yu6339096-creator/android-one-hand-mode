@@ -2455,7 +2455,11 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
         val targetPackage = activeTargetPackage()
         Log.d("TouchEngineClick", "request id=${target.stableId} method=${target.clickMethod} bounds=${target.bounds}")
         targetClickExecutor.performClick(target) { result ->
-            Log.d("TouchEngineClick", "outcome=${result.outcome} method=${result.requestedMethod} path=${result.path} x=${result.x} y=${result.y}")
+            Log.d(
+                "TouchEngineClick",
+                "outcome=${result.outcome} method=${result.requestedMethod} path=${result.path} " +
+                    "x=${result.x} y=${result.y} attempts=${result.attempts} elapsedMs=${result.elapsedMs}"
+            )
             if (!engineEnabled || generation != engineGeneration) return@performClick
             if (target.origin == NavNodeOrigin.VISION) {
                 visualScanCoordinator.markVisualTapResult(result.clicked)

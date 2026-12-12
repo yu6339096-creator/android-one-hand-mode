@@ -48,6 +48,9 @@ import kotlin.math.roundToInt
  *  - FocusHighlightUI（见 FocusHighlightUI.kt，完全无状态，无需 inner class）
  *  - initFloatingUI（保留在 Service，因需要 windowManager.addView）
  */
+/** 选中目标后等待确认点击的时长；超时后焦点框消失。 */
+internal const val CONFIRM_TIMEOUT_MS = 6_000L
+
 internal class TouchEngineUI(private val service: TouchEngineService) {
 
     // =====================================================
@@ -211,10 +214,12 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                         isConfirmPending = false
                         currentFocusState.value = null
                         navEngine.reset()
-                    } else if (currentFocusState.value?.stableId == confirmationTarget.stableId) {
+                    } else if (currentFocusState.value != null) {
+                        // 点击失败时保持确认状态。按下时焦点可能被换成新网格里同位置的节点，
+                        // stableId 不一定相同；如果这里取消确认，下一次单击会变成「返回」。
                         isConfirmPending = true
                         confirmTimerJob = scope.launch {
-                            delay(3000)
+                            delay(CONFIRM_TIMEOUT_MS)
                             isConfirmPending = false
                             currentFocusState.value = null
                         }
@@ -342,6 +347,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                         var longPressTriggered = false
                         var lastDragX          = 0f
                         var lastDragY          = 0f
+                        var maxDragDist        = 0f
                         var lastInputEventMs   = System.currentTimeMillis()
                         var gestureSlowEvents  = 0
 
@@ -395,6 +401,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                         ballOffsetY = clampedY
                                         lastDragX   = clampedX
                                         lastDragY   = clampedY
+                                        maxDragDist = maxOf(maxDragDist, hypot(clampedX, clampedY))
 
                                         if (scrollState == ScrollState.PLAN_B) {
                                             if (!isHoldingAutoScrollDirection(clampedX, clampedY, MAX_BALL_OFFSET)) {
@@ -515,7 +522,20 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                 )
                             }
 
-                            if (TouchEngineService.liveEnabled.value && dragStarted && !longPressTriggered) {
+                            // 确认状态下，手指只在导航死区内轻微移动（没有切换焦点、没有触发滚动），
+                            // 按点击处理。只用 touchSlop 判断时，拇指轻微抖动就会被当成拖动，
+                            // 导致第一次点击没反应、要再按一次。
+                            val tapLikeDrag = dragStarted && !longPressTriggered &&
+                                confirmationTarget != null &&
+                                scrollState == ScrollState.IDLE &&
+                                maxDragDist < navEngine.DEAD_ZONE_RATIO * MAX_BALL_OFFSET
+                            if (tapLikeDrag) {
+                                Log.d("TouchEngineClick", "tapLikeDrag maxDrag=${maxDragDist.roundToInt()}px")
+                                navEngine.reset()
+                                resetEdgeTracking()
+                            }
+
+                            if (TouchEngineService.liveEnabled.value && dragStarted && !longPressTriggered && !tapLikeDrag) {
                                 // ── 摇杆松手 ──────────────────────────────
                                 if (scrollState == ScrollState.PLAN_B) {
                                     stopPlanB() // [FIX 1] 无 scope 参数
@@ -550,7 +570,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                                     isConfirmPending = true
                                     confirmTimerJob?.cancel()
                                     confirmTimerJob = scope.launch {
-                                        delay(3000)
+                                        delay(CONFIRM_TIMEOUT_MS)
                                         isConfirmPending = false
                                         currentFocusState.value = null
                                     }
@@ -559,7 +579,7 @@ internal class TouchEngineUI(private val service: TouchEngineService) {
                             refreshAfterSelectionIfNeeded()
                             ballOffsetX = 0f
                             ballOffsetY = 0f
-                            if (!dragStarted && !longPressTriggered) {
+                            if ((!dragStarted || tapLikeDrag) && !longPressTriggered) {
                                 handleTap(confirmationTarget)
                             }
                             if (longPressTriggered) {
