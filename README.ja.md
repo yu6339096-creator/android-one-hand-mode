@@ -7,9 +7,11 @@
 TouchEngine は Android 用の片手操作支援アプリです。画面を縮小したり、ずらしたりはしません。親指のそばに置いたフローティングジョイスティックを倒すと、その方向へ選択枠が移動し、指を離して 1 回タップすると選択した対象をタップできます。
 
 <p align="center">
-  <img src="docs/images/demo-joystick.gif" width="260" alt="アニメーション：ジョイスティックを倒すと選択枠が上部の検索ボタンまで順に移動し、1 回タップして確定する">
+  <img src="docs/images/demo-joystick.gif" height="440" alt="アニメーション：ジョイスティックを倒すと選択枠が上部の検索ボタンまで順に移動し、1 回タップして確定する">
+  &nbsp;&nbsp;
+  <img src="docs/images/demo-real.gif" height="440" alt="実機の録画：ジョイスティックで上部のアイコンを選び、次に商品を選んで 1 回タップで開く">
 </p>
-<p align="center"><sub>操作イメージのアニメーションです（実機の録画ではありません）</sub></p>
+<p align="center"><sub>左：操作イメージのアニメーション　右：v50 の実機録画</sub></p>
 
 <p align="center">
   <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ テスト版 v50 をダウンロード（APK、約 163 MB）</b></a><br>

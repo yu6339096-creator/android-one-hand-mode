@@ -7,9 +7,11 @@
 TouchEngine is a one-handed control app for Android. It doesn't shrink or shift the screen. Instead, it puts a floating joystick next to your thumb: push in a direction and the selection box jumps that way, then let go and tap once to tap the selected item.
 
 <p align="center">
-  <img src="docs/images/demo-joystick.gif" width="260" alt="Animation: pushing the joystick moves the selection box step by step to the search button at the top, then one tap presses it">
+  <img src="docs/images/demo-joystick.gif" height="440" alt="Animation: pushing the joystick moves the selection box step by step to the search button at the top, then one tap presses it">
+  &nbsp;&nbsp;
+  <img src="docs/images/demo-real.gif" height="440" alt="Phone recording: the joystick selects icons at the top, then an item, and one tap opens it">
 </p>
-<p align="center"><sub>Illustrative animation, not a recording from a real phone</sub></p>
+<p align="center"><sub>Left: illustrative animation · Right: v50 recorded on a real phone</sub></p>
 
 <p align="center">
   <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ Download test build v50 (APK, about 163 MB)</b></a><br>

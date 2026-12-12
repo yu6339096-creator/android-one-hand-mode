@@ -7,9 +7,11 @@
 TouchEngine 是一款 Android 单手操作辅助应用。它不缩小、也不移动画面，而是在拇指旁边放一个悬浮摇杆：往哪边推，选中框就往哪边跳，松手后点一下即可点击。
 
 <p align="center">
-  <img src="docs/images/demo-joystick.gif" width="260" alt="动画：向上推摇杆，选中框逐个移动到顶部的搜索按钮，点一下完成点击">
+  <img src="docs/images/demo-joystick.gif" height="440" alt="动画：向上推摇杆，选中框逐个移动到顶部的搜索按钮，点一下完成点击">
+  &nbsp;&nbsp;
+  <img src="docs/images/demo-real.gif" height="440" alt="真机录屏：推摇杆选中顶部的图标，再选中一件商品，点一下打开">
 </p>
-<p align="center"><sub>操作示意动画，非真机录屏</sub></p>
+<p align="center"><sub>左：操作示意动画　右：v50 真机录屏</sub></p>
 
 <p align="center">
   <a href="https://github.com/yu6339096-creator/android-one-hand-mode/releases/tag/test-v50"><b>⬇ 下载测试版 v50（APK，约 163 MB）</b></a><br>
