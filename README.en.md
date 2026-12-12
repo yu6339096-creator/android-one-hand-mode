@@ -79,3 +79,11 @@ The recognition models are included in `app/src/main/assets/yolo/`, so there is 
 ## Feedback
 
 Found a problem or have an idea? Please open an [issue](https://github.com/yu6339096-creator/android-one-hand-mode/issues) with your phone model, Android version and the app where it happened. Hide any personal information before uploading screenshots.
+
+## License and credits
+
+This project is licensed under [AGPL-3.0](LICENSE). You are free to use, modify and share it. If you distribute a modified version or offer it as a network service, you must publish its source code under the same license.
+
+The interface detection model is [android_ui_detection_yolov8](https://huggingface.co/yasirfaizahmed/android_ui_detection_yolov8) by yasirfaizahmed, trained from [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics). This project only converted its format. Many thanks to the author for sharing it.
+
+Google ML Kit, used for text recognition, is not open source and has its own terms. See the [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -86,3 +86,11 @@ TouchEngine は Android 用の片手操作支援アプリです。画面を縮�
 ## フィードバック
 
 不具合やご提案は [Issue](https://github.com/yu6339096-creator/android-one-hand-mode/issues) からお寄せください。端末の機種、Android のバージョン、問題が起きたアプリをお書きください。スクリーンショットを添付する場合は、個人情報を隠してください。
+
+## ライセンスと謝辞
+
+本プロジェクトは [AGPL-3.0](LICENSE) で公開しています。自由に利用・改変・再配布できますが、改変版を配布する場合や、ネットワークサービスとして提供する場合は、同じライセンスでソースコードを公開する必要があります。
+
+UI 検出モデルは、yasirfaizahmed 氏の [android_ui_detection_yolov8](https://huggingface.co/yasirfaizahmed/android_ui_detection_yolov8)（[Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) をもとに学習）を、形式のみ変換して使用しています。公開してくださった作者に感謝します。
+
+文字認識に使用している Google ML Kit はオープンソースではなく、独自の利用規約が適用されます。詳しくは[第三者コンポーネントについて（英語）](THIRD_PARTY_NOTICES.md)をご覧ください。

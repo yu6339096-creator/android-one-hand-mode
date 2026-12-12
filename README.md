@@ -86,3 +86,11 @@ TouchEngine 是一款 Android 单手操作辅助应用。它不缩小、也不�
 ## 反馈
 
 遇到问题或有建议，欢迎提交 [Issue](https://github.com/yu6339096-creator/android-one-hand-mode/issues)。请写明手机型号、Android 版本和出现问题的应用。上传截图前，请先遮住个人信息。
+
+## 许可证与致谢
+
+本项目使用 [AGPL-3.0](LICENSE) 许可证。你可以自由使用、修改和分发；分发修改版，或用它提供网络服务时，需要以同样的许可证公开源码。
+
+界面识别模型来自 yasirfaizahmed 的 [android_ui_detection_yolov8](https://huggingface.co/yasirfaizahmed/android_ui_detection_yolov8)，基于 [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) 训练，本项目只转换了格式。感谢作者公开分享。
+
+文字识别使用的 Google ML Kit 不是开源组件，适用它自己的条款。详见[第三方声明](THIRD_PARTY_NOTICES.md)。
