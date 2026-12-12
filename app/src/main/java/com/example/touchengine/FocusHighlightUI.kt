@@ -244,39 +244,16 @@ internal fun FocusHighlightUI(
         exit    = fadeOut(tween(200))
     ) {
         val node        = lastNode
-        val targetLeft   = with(density) { node.bounds.left.toDp() }
-        val targetTop    = with(density) { (node.bounds.top - statusBarHeightPx).toDp() }
-        val targetWidth  = with(density) { node.bounds.width().toDp() }
-        val targetHeight = with(density) { node.bounds.height().toDp() }
+        // 焦点框向外扩出一点，边框不压住目标本身的内容。
+        val outset       = 4.dp
+        val targetLeft   = with(density) { node.bounds.left.toDp() } - outset
+        val targetTop    = with(density) { (node.bounds.top - statusBarHeightPx).toDp() } - outset
+        val targetWidth  = with(density) { node.bounds.width().toDp() } + outset * 2
+        val targetHeight = with(density) { node.bounds.height().toDp() } + outset * 2
+        val shape        = RoundedCornerShape(8.dp)
 
+        // 只让四角的短线沿边框移动来吸引视线；边框和底色保持常亮，不再整体呼吸闪烁。
         val infiniteTransition = rememberInfiniteTransition(label = "lockOn")
-        val breathAlpha by infiniteTransition.animateFloat(
-            initialValue  = 1f,
-            targetValue   = 0.55f,
-            animationSpec = infiniteRepeatable(
-                animation  = tween(1200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breathAlpha"
-        )
-        val breathStroke by infiniteTransition.animateFloat(
-            initialValue  = 4.5f,
-            targetValue   = 2.5f,
-            animationSpec = infiniteRepeatable(
-                animation  = tween(1200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "breathStroke"
-        )
-        val bgAlpha by infiniteTransition.animateFloat(
-            initialValue  = 0.28f,
-            targetValue   = 0.12f,
-            animationSpec = infiniteRepeatable(
-                animation  = tween(1200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "bgAlpha"
-        )
         val flowProgress by infiniteTransition.animateFloat(
             initialValue  = 0f,
             targetValue   = 1f,
@@ -292,23 +269,22 @@ internal fun FocusHighlightUI(
                 modifier = Modifier
                     .absoluteOffset(x = targetLeft, y = targetTop)
                     .size(width = targetWidth, height = targetHeight)
+                    .background(accentColor.copy(alpha = 0.16f), shape)
+                    // 深色外描边：在白色背景上也能看清亮色边框。
+                    .border(5.dp, Color.Black.copy(alpha = 0.45f), shape)
+                    .padding(1.5.dp)
+                    .border(3.dp, accentColor, shape)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(accentColor.copy(alpha = bgAlpha), RoundedCornerShape(6.dp))
-                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w      = size.width
                     val h      = size.height
-                    val stroke = breathStroke * density.density
-                    val color  = accentColor.copy(alpha = breathAlpha)
+                    val stroke = 4.5f * density.density
                     val armX   = w * 0.20f
                     val armY   = h * 0.20f
                     val perimeter = 2f * (w + h)
                     val offset    = flowProgress * perimeter
                     val paint = androidx.compose.ui.graphics.Paint().apply {
-                        this.color       = color
+                        this.color       = Color.White
                         this.strokeWidth = stroke
                         this.style       = androidx.compose.ui.graphics.PaintingStyle.Stroke
                         strokeCap        = androidx.compose.ui.graphics.StrokeCap.Round

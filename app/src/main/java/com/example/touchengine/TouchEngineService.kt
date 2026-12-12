@@ -1113,11 +1113,24 @@ class TouchEngineService : AccessibilityService(), AccessibilityTreeParser.Host 
                     // Preserve the displayed graph while same-window noise settles.
                     // The replacement graph re-anchors the selected node when ready.
                     dirtyReasons.add(RefreshDirtyReason.WINDOW)
-                    resetCapabilityProbes(
-                        invalidationReason = VisualCacheInvalidationReason.WINDOW_REPLACED,
-                        event = event
-                    )
-                    requestVisualRefreshForContentChange(event, DEBOUNCE_DETECT_MS, clearBeforeProbe = false)
+                    if (staysInVisibleContentWindow) {
+                        // 同一窗口里的 STATE_CHANGED（LINE 等应用很频繁）只做软失效：
+                        // 旧扫描作废，但已显示的识别框保留到新结果替换为止。
+                        // 以前这里会强制清空，框先消失再重画，看起来就是一闪一闪。
+                        resetCapabilityProbes(
+                            clearVisibleHoles = false,
+                            invalidationReason = VisualCacheInvalidationReason.WINDOW_REPLACED,
+                            event = event
+                        )
+                        requestVisualRefreshForContentChange(event, DEBOUNCE_DETECT_MS, clearBeforeProbe = true)
+                    } else {
+                        // 同一应用换了窗口（例如进入另一个页面），旧框可能对应已经不存在的目标，必须清空。
+                        resetCapabilityProbes(
+                            invalidationReason = VisualCacheInvalidationReason.WINDOW_REPLACED,
+                            event = event
+                        )
+                        requestVisualRefreshForContentChange(event, DEBOUNCE_DETECT_MS, clearBeforeProbe = false)
+                    }
                     navMeshCoordinator.clearOverlay()
                     isWindowSettled = false
                     stateChangedTimeMs = System.currentTimeMillis()
